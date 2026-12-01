@@ -289,7 +289,8 @@ Bot yang memutar lagu Suwwara di voice channel Discord. Container terpisah (`dis
 5. **Jalankan**:
 ```bash
 docker compose up -d                 # sekali: backend ikut jaringan "bot" (recreate beberapa detik)
-docker compose --profile discord up -d --build discord-bot
+docker compose --profile discord build discord-bot           # build bot SAJA (bukan backend/frontend)
+docker compose --profile discord up -d --no-deps discord-bot
 docker compose logs -f discord-bot   # harus ada "masuk sebagai bot" dan "online sebagai Suwwara#..."
 ```
 6. **Undang ke server**: buka `https://discord.com/oauth2/authorize?client_id=<APPLICATION_ID>&scope=bot+applications.commands&permissions=3230720` (izin minimal: View Channel, Send Messages, Embed Links, Read Message History, Connect, Speak). Server di `DISCORD_BOOTSTRAP_GUILDS` langsung aktif; server lain menunggu tombol Setujui di DM pemilik.
@@ -306,6 +307,8 @@ Prosesnya keluar sendiri setelah "akun bot dibuat" (`process.exit`: tanpa itu ko
 **Laptop vs VM**: pakai aplikasi Discord terpisah ("Suwwara Dev") untuk mencoba di laptop. Token yang sama di dua tempat = setiap perintah dijawab dua kali.
 
 **Supaya teman bisa menambahkan sendiri**: Developer Portal → Installation → Install Link "Discord Provided Link", centang Guild Install saja, scope `bot` + `applications.commands`, izin View Channels, Send Messages, Embed Links, Read Message History, Connect, Speak → profil bot punya tombol **Add App**. Server baru menunggu tombol Setujui di DM pemilik. Jangan daftarkan ke direktori bot (alasan di PRD, "Rilis ke publik").
+
+**Jangan `up --build discord-bot` tanpa `--no-deps` di VM**: itu ikut membangun ulang backend (dependensinya) bersamaan dengan bot, dan e2-micro kehabisan RAM sampai SSH putus (kejadian 2026-12-01). Build pertama bot ~3–5 menit; kalau VM baru saja dipakai build frontend/backend atau `free -h` menunjukkan "available" < 250MB, pasang swap sementara dulu (langkah 4 di atas). Kalau SSH terlanjur putus: tunggu 3–5 menit, coba lagi; kalau tetap tidak bisa, Google Cloud Console → VM → **Reset**. Semua container Suwwara `restart: unless-stopped`, jadi hidup lagi sendiri.
 
 Mematikan: `docker compose stop discord-bot`. Token bocor: Reset Token di portal, isi `.env`, jalankan ulang langkah 5. Kualitas: naikkan bitrate voice channel ke 96 kbps (Edit Channel, tanpa boost).
 

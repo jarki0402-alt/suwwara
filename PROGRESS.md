@@ -25,6 +25,10 @@ Aplikasi sudah punya alur inti lengkap: cari lagu → putar → antrean/shuffle/
 - **Containerized**: `Dockerfile` (frontend, nginx:alpine, ~69MB) + `server/Dockerfile` (backend, node:22-alpine + python3/yt-dlp, ~299MB) + `docker-compose.yml`. Diverifikasi end-to-end (build, health check, search, resolve+stream audio asli lewat yt-dlp di dalam container, render UI lewat browser) — lihat entri di bawah.
 - **Tema terang/gelap manual**: bisa dipilih di Pengaturan (Sistem/Terang/Gelap), bukan cuma ikut `prefers-color-scheme` OS. Lihat `useThemeSync`, `theme.css`, `settingsStore.ts`.
 
+## Perubahan terbaru · 2026-12-01 (Build bot Discord ramah VM 1GB)
+
+Build pertama bot di VM membuat SSH putus: `up --build discord-bot` ikut membangun backend, dan Dockerfile bot menjalankan `npm ci` di dua stage sekaligus plus `tsc`, di atas Suwwara yang sedang jalan. Dockerfile kini satu `npm ci`, `tsc` dengan heap dibatasi 384MB (gagal cepat, bukan menyeret VM), lalu `npm prune --omit=dev` dan `node_modules` disalin ke runtime. DEPLOY.md §16: build bot saja (`docker compose --profile discord build discord-bot` lalu `up -d --no-deps discord-bot`), swap sementara bila RAM tipis, cara pulih kalau SSH putus.
+
 ## Perubahan terbaru · 2026-12-01 (Bot Discord dibangun, menunggu uji Discord asli)
 
 Folder baru [discord-bot/](./discord-bot/): container `discord-bot` di profile compose `discord` (tidak ikut `docker compose up -d` biasa). Bot login ke backend sebagai akun Suwwara biasa `bot`; kode PWA, desktop, dan backend tidak diubah. Satu-satunya perubahan di luar folder bot: jaringan `bot` di compose (backend ikut, Postgres tidak), `.env.example`, test em dash ikut memindai `discord-bot/src`, dokumentasi (DEPLOY.md §16, README, CLAUDE.md).

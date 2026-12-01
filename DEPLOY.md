@@ -298,9 +298,10 @@ docker compose logs -f discord-bot   # harus ada "masuk sebagai bot" dan "online
 **Akun `bot` di Suwwara produksi tanpa konsol admin** (di VM, dari folder project; isi dulu baris-baris Discord di `.env` seperti `.env.example`):
 ```bash
 PW=$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-24)
-docker compose exec -T -e BOTPW="$PW" backend node -e "require('./dist/auth/users').createUser({username:'bot',password:process.env.BOTPW,role:'user',mustChangePassword:false}).then(()=>console.log('akun bot dibuat'))"
+docker compose exec -T -e BOTPW="$PW" backend node -e "require('./dist/auth/users').createUser({username:'bot',password:process.env.BOTPW,role:'user',mustChangePassword:false}).then(()=>{console.log('akun bot dibuat');process.exit(0)}).catch(e=>{console.log('gagal:',e.message);process.exit(1)})"
 sed -i "s/^SUWWARA_BOT_PASSWORD=.*/SUWWARA_BOT_PASSWORD=$PW/" .env && unset PW
 ```
+Prosesnya keluar sendiri setelah "akun bot dibuat" (`process.exit`: tanpa itu koneksi database yang dibuka modul backend menahan Node, dan baris `sed` tidak pernah jalan). "gagal: ... taken" = akun `bot` sudah ada; ganti sandinya dengan `update users set password_hash=...` lewat `hashPassword` dari `./dist/auth/password` lalu isi `.env`.
 
 **Laptop vs VM**: pakai aplikasi Discord terpisah ("Suwwara Dev") untuk mencoba di laptop. Token yang sama di dua tempat = setiap perintah dijawab dua kali.
 

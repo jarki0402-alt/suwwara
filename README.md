@@ -41,6 +41,7 @@ suwwara/
 │       ├── importer/     impor Spotify: pencocokan lagu Spotify → YT Music (spotifyMatch.ts, murni) + worker background (antre di Postgres)
 │       ├── jam/          state room "Jam" in-memory + reducer antrean (mirror queueStore.ts)
 │       └── youtube/     resolusi audio via yt-dlp (cache Postgres + memori, antrean prioritas maks 1 proses: high/low/idle) — `priorityLimiter.ts`; video musik di `video.ts`/`videoMatch.ts`/`videoPlaylist.ts`
+├── discord-bot/     bot Discord opsional (container sendiri, profile `discord`): putar lagu di voice channel lewat backend sebagai akun biasa; sumber link di src/sources, pemutar+ffmpeg di src/player, kartu & perintah di src/discord
 ├── vercel/          proyek Vercel terpisah — search/browse/details/similar/trending (stateless, tanpa DB)
 │   ├── api/             Vercel Functions (file-based routing)
 │   └── lib/              logic YouTube Music, di-port apa adanya dari server/src/youtube/

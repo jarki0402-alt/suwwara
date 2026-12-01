@@ -45,6 +45,7 @@ docker compose logs -f bgutil-provider
 | `npm run lint` | jalankan Oxlint ([.oxlintrc.json](./.oxlintrc.json)) |
 | `npm run test` | jalankan test suite (Vitest, lihat [tests/](./tests/)) |
 | `npm --prefix server run build` | type-check backend (`tsc`, tanpa emit ke luar `dist/`) |
+| `npm --prefix discord-bot run build` / `npm --prefix discord-bot test` | type-check + test bot Discord |
 | `npm --prefix vercel run build` | type-check proyek Vercel (tidak dipakai production saat ini) |
 
 Jalankan `npm run build` + `npm run test` sebelum menganggap perubahan frontend selesai. Jalankan `npm --prefix server run build` sebelum menganggap perubahan backend selesai — lalu **selalu tes lewat Docker** (`docker compose up -d --build`), bukan cuma percaya type-check, karena bug-bug paling parah di project ini (audio putus di detik 30, dsb.) cuma kelihatan pas jalan beneran di container/device asli.
@@ -76,8 +77,9 @@ Tidak ada CI otomatis terdeteksi di repo ini — verifikasi manual (Docker + cur
 | `NET_IFACE` | `.env` → backend | Opsional. Kartu jaringan VM yang dibaca untuk "Data keluar" di admin ([server/src/metrics/egress.ts](./server/src/metrics/egress.ts)) lewat `/sys` host yang di-mount read-only di `/host/sys`. Kosong = otomatis pilih kartu tersibuk selain `lo`/Docker (di GCP: `ens4`). Data keluar langsung dari VM gratis sampai 200 GiB/bulan; lewat proxy Cloudflare (awan oranye) berbayar, dan admin memberi peringatan |
 | `youtube-account/cookies.txt` | file di host → `ytdlp-service` (`/account`, read-only) | Bukan env. Opsional, gitignored: cookies akun YouTube **khusus** (bukan akun pribadi), hanya dipakai setelah YouTube menolak resolve tanpa akun. Ganti file = langsung terbaca, tanpa restart. Langkah di [DEPLOY.md](./DEPLOY.md) §15 |
 | `VIDEO_ENABLED` | `.env` → backend | `false` mematikan video musik (tombol Lagu \| Video tidak muncul, `/api/video` menolak). Bawaan nyala. Lihat [server/src/routes/video.ts](./server/src/routes/video.ts) |
+| `DISCORD_TOKEN` / `DISCORD_APP_ID` / `BOT_OWNER_ID` / `DISCORD_BOOTSTRAP_GUILDS` / `SUWWARA_BOT_PASSWORD` | `.env` → `discord-bot` | Opsional, hanya untuk bot Discord (`docker compose --profile discord up -d --build discord-bot`). Langkah di [DEPLOY.md](./DEPLOY.md) §16 |
 | `PGHOST`/`PGPORT`/`PGDATABASE`/`PGUSER`/`PGPASSWORD` | backend | Di-set di `docker-compose.yml`, jangan diganti jadi satu connection string (lihat aturan #5 di atas) |
 
 ## Struktur singkat
 
-Lihat [README.md](./README.md) untuk pohon direktori lengkap. Ringkasnya: `src/` (frontend React), `server/` (backend Express + Python `ytdlp-service`), `vercel/` (proyek terpisah, tidak aktif dipakai saat ini), `docker-compose.yml` (orkestrasi 5 service: `frontend`, `backend`, `ytdlp-service`, `bgutil-provider`, `postgres`).
+Lihat [README.md](./README.md) untuk pohon direktori lengkap. Ringkasnya: `src/` (frontend React), `server/` (backend Express + Python `ytdlp-service`), `vercel/` (proyek terpisah, tidak aktif dipakai saat ini), `docker-compose.yml` (orkestrasi 5 service: `frontend`, `backend`, `ytdlp-service`, `bgutil-provider`, `postgres`, plus `discord-bot` opsional di profile `discord`), `discord-bot/` (bot Discord, container terpisah, memakai backend sebagai akun biasa; jangan ubah kode PWA/backend demi bot).

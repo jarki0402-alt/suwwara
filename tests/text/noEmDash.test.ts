@@ -44,8 +44,8 @@ function emDashesIn(path: string): string[] {
 }
 
 describe('no em dash in Suwwara text', () => {
-  it('none in any string, template or JSX text of the app or the backend', () => {
-    const files = [...sourceFiles(join(ROOT, 'src')), ...sourceFiles(join(ROOT, 'server/src')), join(ROOT, 'vite.config.ts')];
+  it('none in any string, template or JSX text of the app, the backend or the Discord bot', () => {
+    const files = [...sourceFiles(join(ROOT, 'src')), ...sourceFiles(join(ROOT, 'server/src')), ...sourceFiles(join(ROOT, 'discord-bot/src')), join(ROOT, 'vite.config.ts')];
     const offenders = files.filter((path) => !ALLOWED.has(relative(ROOT, path))).flatMap(emDashesIn);
     expect(offenders, `Em dash found. Use a comma, period, colon or " · " instead:\n${offenders.join('\n')}`).toEqual([]);
   });

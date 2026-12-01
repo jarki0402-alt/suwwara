@@ -69,6 +69,11 @@ services:
       - /sys:/host/sys:ro
     sysctls:
       net.ipv6.conf.all.disable_ipv6: 1
+    # `bot` is the Discord bot's own network: the bot reaches the backend there and nothing else of this stack (no
+    # Postgres, no yt-dlp). Listing `default` keeps the backend exactly where it always was for everything else.
+    networks:
+      - default
+      - bot
 
     ports:
       # Loopback only. It used to be open to the whole network so audio could bypass Cloudflare, but sign-in is now a
@@ -119,7 +124,60 @@ services:
       # On a laptop http://localhost:8080 works as before.
       - "127.0.0.1:8080:80"
 
+  # Optional extra: the Discord bot (discord-bot/, PRD "Rencana detail: Bot Discord"). It uses the backend as an
+  # ordinary signed-in account and changes nothing in the PWA or desktop app. Off unless asked for, so a plain
+  # `docker compose up -d` never starts it without its .env settings:
+  #   docker compose --profile discord up -d --build discord-bot
+  # Stop it any time with `docker compose stop discord-bot`; Suwwara itself is unaffected.
+  discord-bot:
+    logging: *default-logging
+    profiles: ["discord"]
+    build:
+      context: .
+      dockerfile: discord-bot/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - backend
+    networks:
+      - bot
+    environment:
+      - DISCORD_TOKEN=${DISCORD_TOKEN:-}
+      - DISCORD_APP_ID=${DISCORD_APP_ID:-}
+      - BOT_OWNER_ID=${BOT_OWNER_ID:-}
+      - DISCORD_BOOTSTRAP_GUILDS=${DISCORD_BOOTSTRAP_GUILDS:-}
+      - DISCORD_DROP_CHANNEL=${DISCORD_DROP_CHANNEL:-lagu}
+      - SUWWARA_URL=http://backend:8787
+      - SUWWARA_BOT_USERNAME=${SUWWARA_BOT_USERNAME:-bot}
+      - SUWWARA_BOT_PASSWORD=${SUWWARA_BOT_PASSWORD:-}
+      - BOT_MAX_ACTIVE_GUILDS=${BOT_MAX_ACTIVE_GUILDS:-3}
+      - BOT_MAX_APPROVED_GUILDS=${BOT_MAX_APPROVED_GUILDS:-20}
+      - BOT_MAX_TRACK_MINUTES=${BOT_MAX_TRACK_MINUTES:-15}
+      - BOT_DATA_DIR=/data
+      - NODE_OPTIONS=--dns-result-order=ipv4first
+    volumes:
+      - discord-bot-data:/data
+    # No ports: the bot only dials out (Discord gateway/voice, the backend, metadata APIs); nothing can call in.
+    # Locked down so a bug in it cannot become a foothold: 256MB is its own ceiling (the kernel kills the bot, not
+    # Postgres or Chrome), read-only filesystem except /data and /tmp, no Linux capabilities, no privilege escalation,
+    # and a process cap that also bounds ffmpeg children.
+    mem_limit: 256m
+    pids_limit: 64
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: 1
+
+networks:
+  default:
+  bot:
+
 volumes:
   suwwara-postgres-data:
   suwwara-audio-cache:
   suwwara-ytdlp-cache:
+  discord-bot-data:

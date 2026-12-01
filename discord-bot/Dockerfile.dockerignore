@@ -1,0 +1,8 @@
+# BuildKit reads this instead of the root .dockerignore when building discord-bot/Dockerfile. The root one excludes
+# server/ entirely (the frontend image never needs it); the bot needs exactly one file from it.
+*
+!discord-bot/package.json
+!discord-bot/package-lock.json
+!discord-bot/tsconfig.json
+!discord-bot/src/**
+!server/src/importer/spotifyMatch.ts

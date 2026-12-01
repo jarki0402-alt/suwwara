@@ -25,6 +25,20 @@ Aplikasi sudah punya alur inti lengkap: cari lagu → putar → antrean/shuffle/
 - **Containerized**: `Dockerfile` (frontend, nginx:alpine, ~69MB) + `server/Dockerfile` (backend, node:22-alpine + python3/yt-dlp, ~299MB) + `docker-compose.yml`. Diverifikasi end-to-end (build, health check, search, resolve+stream audio asli lewat yt-dlp di dalam container, render UI lewat browser) — lihat entri di bawah.
 - **Tema terang/gelap manual**: bisa dipilih di Pengaturan (Sistem/Terang/Gelap), bukan cuma ikut `prefers-color-scheme` OS. Lihat `useThemeSync`, `theme.css`, `settingsStore.ts`.
 
+## Perubahan terbaru · 2026-12-01 (Bot Discord dibangun, menunggu uji Discord asli)
+
+Folder baru [discord-bot/](./discord-bot/): container `discord-bot` di profile compose `discord` (tidak ikut `docker compose up -d` biasa). Bot login ke backend sebagai akun Suwwara biasa `bot`; kode PWA, desktop, dan backend tidak diubah. Satu-satunya perubahan di luar folder bot: jaringan `bot` di compose (backend ikut, Postgres tidak), `.env.example`, test em dash ikut memindai `discord-bot/src`, dokumentasi (DEPLOY.md §16, README, CLAUDE.md).
+
+- `src/sources/`: YouTube/YT Music (lagu, playlist via `ytmusic-api`, mix via `/api/similar`, album), Spotify (halaman embed, dicocokkan dengan `server/src/importer/spotifyMatch.ts` yang diimpor langsung), Apple Music (iTunes Lookup), Deezer (API publik), SoundCloud (oEmbed), lainnya via Odesli. `src/security/urlGuard.ts`: daftar putih domain, https saja, link pendek diikuti manual dengan cek ulang tiap lompatan (anti-SSRF).
+- `src/player/`: ffmpeg AAC → Opus sekali (`-application audio`, hanya baca pipe), bitrate ikut channel 64 sampai 128 kbps, aliran putus di tengah disambung lewat Range, lagu berikutnya di-resolve di lane low, `/bebas` berpatokan 3 lagu terakhir yang diminta manusia, keluar sendiri saat voice kosong.
+- `src/discord/`: `/mulai` `/ganti` `/diem` `/bebas` `/antrean` `/lagu` `/lirik` `/status`, kartu tanpa emoji sesuai kanvas desain, lirik berjalan ephemeral, persetujuan server lewat DM pemilik, channel `#lagu`, mention dimatikan di semua balasan, batas 5 perintah per 10 dtk.
+- Container: 256MB, read-only, tanpa capability, `pids_limit` 64, tanpa port.
+- Diverifikasi: 93 test bot lulus, `tsc` bersih, image terbangun dengan ffmpeg+libopus dan DAVE, bot menolak jalan dengan pesan jelas bila `.env` kosong. Belum: putar lagu sungguhan di voice Discord.
+
+## Perubahan terbaru · 2026-12-01 (Rencana bot Discord, belum ada kode)
+
+Hasil diskusi bot Discord Suwwara dicatat sebagai rencana di [PRD.md](./PRD.md#rencana-detail-bot-discord): perintah `/mulai` `/ganti` `/diem` `/bebas`, semua sumber link (YouTube diputar langsung, Spotify/Apple Music/Deezer/SoundCloud/lainnya dicocokkan ke YT Music lewat `spotifyMatch.ts`), keamanan (bot publik tapi hanya bekerja di server yang disetujui admin, daftar putih domain anti-SSRF, container terkunci), monitor bot (usulan: di Discord khusus pemilik supaya kode Suwwara tidak disentuh sama sekali; alternatif tab admin), kartu embed bergambar tanpa emoji di tampilan (desain di kanvas Kartu Bot Suwwara), dampak RAM, dan tahap pengerjaan. Kode Suwwara yang ada tidak akan diubah; bot jadi container baru yang memakai backend sebagai akun `bot`. Belum ada kode yang ditulis.
+
 ## Perubahan terbaru · 2026-11-18 (Pengatur otomatis akun cadangan; lagu yang ditekan selalu dicoba)
 
 **Kejadian 17 Nov 22.33–23.13 WIB.** Teman di Android: putar lagu, next, lalu diam dengan pesan "YouTube is limiting the server". Log: YouTube menolak 4 lagu teratas "Lagi Viral" ("not a bot" di ketiga klien) sementara lagu lain tetap lolos 1-2 dtk, jadi penolakannya untuk video itu, bukan seluruh IP. Warmer menanyakan keempatnya tiap 10 menit (12 permintaan gagal per putaran), tiap penolakan diingat 2 menit untuk **semua** permintaan, dan pemutar tidak lagi mencoba ulang untuk "dibatasi"; lagu yang ditekan dijawab dari ingatan tanpa dicoba, lompat ke lagu berikutnya yang juga tertahan, 3 kali, lalu diam. Bot (bgutil 2.0.2, plugin 2.0.2) sehat; itag 139/140.

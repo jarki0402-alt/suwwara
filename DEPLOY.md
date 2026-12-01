@@ -278,6 +278,36 @@ docker compose logs --since 1h ytdlp-service | grep -E "backup account|goes firs
 docker compose exec postgres psql -U suwwara -d suwwara -c "select substring(url from 'itag=([0-9]+)') itag, count(*) from audio_cache where expires_at > now() group by 1"   # 139/140, bukan 18
 ```
 
+## 16. Bot Discord (opsional)
+
+Bot yang memutar lagu Suwwara di voice channel Discord. Container terpisah (`discord-bot`, profile `discord`): `docker compose up -d` biasa **tidak** menyalakannya, dan PWA/desktop tidak berubah sama sekali. Rencana lengkap dan alasannya: [PRD.md](./PRD.md#rencana-detail-bot-discord).
+
+1. **Discord Developer Portal** (https://discord.com/developers/applications): New Application "Suwwara" → tab **Bot**: Reset Token lalu salin, Public Bot nyala, **Message Content Intent** nyala (untuk channel `#lagu`), Save → tab **Installation**: Install Link = None → salin **Application ID** di General Information.
+2. **ID**: Discord → Settings → Advanced → Developer Mode. Klik kanan profil sendiri → Copy User ID; klik kanan server → Copy Server ID.
+3. **Akun Suwwara untuk bot**: konsol admin → buat pengguna `bot` (pengguna biasa, bukan admin). Masuk sekali sebagai `bot` dan ganti sandi sementaranya.
+4. **`.env`** (lihat `.env.example`, bagian Discord): `DISCORD_TOKEN`, `DISCORD_APP_ID`, `BOT_OWNER_ID`, `DISCORD_BOOTSTRAP_GUILDS` (server sendiri), `SUWWARA_BOT_PASSWORD`.
+5. **Jalankan**:
+```bash
+docker compose up -d                 # sekali: backend ikut jaringan "bot" (recreate beberapa detik)
+docker compose --profile discord up -d --build discord-bot
+docker compose logs -f discord-bot   # harus ada "masuk sebagai bot" dan "online sebagai Suwwara#..."
+```
+6. **Undang ke server**: buka `https://discord.com/oauth2/authorize?client_id=<APPLICATION_ID>&scope=bot+applications.commands&permissions=3230720` (izin minimal: View Channel, Send Messages, Embed Links, Read Message History, Connect, Speak). Server di `DISCORD_BOOTSTRAP_GUILDS` langsung aktif; server lain menunggu tombol Setujui di DM pemilik.
+7. Buat text channel bernama `lagu` (opsional): link atau judul yang ditempel di sana langsung diputar.
+
+**Akun `bot` di Suwwara produksi tanpa konsol admin** (di VM, dari folder project; isi dulu baris-baris Discord di `.env` seperti `.env.example`):
+```bash
+PW=$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-24)
+docker compose exec -T -e BOTPW="$PW" backend node -e "require('./dist/auth/users').createUser({username:'bot',password:process.env.BOTPW,role:'user',mustChangePassword:false}).then(()=>console.log('akun bot dibuat'))"
+sed -i "s/^SUWWARA_BOT_PASSWORD=.*/SUWWARA_BOT_PASSWORD=$PW/" .env && unset PW
+```
+
+**Laptop vs VM**: pakai aplikasi Discord terpisah ("Suwwara Dev") untuk mencoba di laptop. Token yang sama di dua tempat = setiap perintah dijawab dua kali.
+
+**Supaya teman bisa menambahkan sendiri**: Developer Portal → Installation → Install Link "Discord Provided Link", centang Guild Install saja, scope `bot` + `applications.commands`, izin View Channels, Send Messages, Embed Links, Read Message History, Connect, Speak → profil bot punya tombol **Add App**. Server baru menunggu tombol Setujui di DM pemilik. Jangan daftarkan ke direktori bot (alasan di PRD, "Rilis ke publik").
+
+Mematikan: `docker compose stop discord-bot`. Token bocor: Reset Token di portal, isi `.env`, jalankan ulang langkah 5. Kualitas: naikkan bitrate voice channel ke 96 kbps (Edit Channel, tanpa boost).
+
 ## Pulihkan akses admin (lupa sandi)
 
 Dari VPS:

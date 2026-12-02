@@ -68,9 +68,11 @@ registerRoute(
 // (server/src/routes/audio.ts) is the only thing keeping playback correct now, with
 // nothing in front of it that could reintroduce a stale/broken response.
 
-// Album/artist artwork.
+// Album/artist artwork. Not CORS requests (the Rekap Suwwara share picture draws covers on a canvas, src/recap/
+// shareCard.ts): this cache holds the plain <img> loads as opaque responses, and an opaque one answering a CORS request
+// is refused by the browser, so the cover would vanish from the picture whenever it had been seen before.
 registerRoute(
-  ({ request }) => request.destination === 'image',
+  ({ request }) => request.destination === 'image' && request.mode !== 'cors',
   new CacheFirst({
     cacheName: 'image-cache',
     plugins: [

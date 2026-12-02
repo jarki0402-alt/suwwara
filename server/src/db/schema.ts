@@ -326,4 +326,35 @@ create table if not exists net_counter (
   rx bigint not null,
   at timestamptz not null
 );
+
+-- Rekap Suwwara (2026-12): what each account played, per day (WIB) and song, so the app can show every listener their
+-- own month in review. Unlike the usage tables above this one does know WHICH songs, on purpose: it is read only by
+-- the account itself (routes/recap.ts), never by the admin console. A few dozen rows per listener per day; 400 days.
+create table if not exists recap_plays (
+  account_id text not null references accounts(id) on delete cascade,
+  day date not null,
+  song_id text not null,
+  title text not null,
+  artist text not null,
+  artist_id text,
+  image text,
+  plays integer not null default 0,
+  completed integer not null default 0,
+  listen_sec integer not null default 0,
+  primary key (account_id, day, song_id)
+);
+create index if not exists recap_plays_day_idx on recap_plays (day);
+-- When Rekap Suwwara is offered (admin console → Rekap): one row. Which months' recaps show, the days of the month
+-- (28 to 7 runs over the month's end), and which month (auto: the month ending, then the month just ended). force_show puts it up now, outside the schedule.
+create table if not exists recap_settings (
+  id smallint primary key default 1 check (id = 1),
+  enabled boolean not null default true,
+  months smallint[] not null default '{1,2,3,4,5,6,7,8,9,10,11,12}',
+  from_day smallint not null default 28,
+  to_day smallint not null default 7,
+  show_month text not null default 'auto',
+  force_show boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+insert into recap_settings (id) values (1) on conflict (id) do nothing;
 `;

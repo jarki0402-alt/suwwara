@@ -77,6 +77,8 @@ interface UiState {
   isNowPlayingFullscreen: boolean;
   /** The music video filling the screen (src/video/VideoTheater.tsx), or null. */
   videoTheater: VideoTheaterSession | null;
+  /** Rekap Suwwara (src/recap/RecapStory.tsx) over everything: the month shown ('YYYY-MM'), 'latest' for the one on offer, or null. */
+  recapMonth: string | null;
   openConnectSheet: () => void;
   closeConnectSheet: () => void;
   setView: (view: ViewName) => void;
@@ -105,6 +107,8 @@ interface UiState {
   closeFullscreenLyrics: () => void;
   openVideoTheater: (session: VideoTheaterSession) => void;
   closeVideoTheater: () => void;
+  openRecap: (month?: string) => void;
+  closeRecap: () => void;
 }
 
 export interface VideoTheaterSession {
@@ -141,6 +145,7 @@ export const useUiStore = create<UiState>((set) => ({
   isLyricsOpen: false,
   isNowPlayingFullscreen: false,
   videoTheater: null,
+  recapMonth: null,
   // On desktop this is a docked right panel that reserves room from the page, so it opens/closes as one relayout step.
   openConnectSheet: () => withViewTransition(() => set({ isConnectSheetOpen: true })),
   closeConnectSheet: () => withViewTransition(() => set({ isConnectSheetOpen: false })),
@@ -179,4 +184,6 @@ export const useUiStore = create<UiState>((set) => ({
   closeFullscreenLyrics: () => set({ isNowPlayingFullscreen: false }),
   openVideoTheater: (session) => set({ videoTheater: session }),
   closeVideoTheater: () => set({ videoTheater: null }),
+  openRecap: (month) => set({ recapMonth: month ?? 'latest' }),
+  closeRecap: () => set({ recapMonth: null }),
 }));

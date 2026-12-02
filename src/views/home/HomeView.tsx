@@ -1,4 +1,5 @@
 import { useT } from '../../i18n/i18n';
+import { RecapBanner } from '../../recap/RecapBanner';
 import { PodcastHomeShelf } from '../../podcast/components/PodcastHomeShelf';
 import { useUiStore } from '../../stores/uiStore';
 import { ArtistMixesSection } from './ArtistMixesSection';
@@ -44,6 +45,7 @@ export function HomeView() {
       <HomeHeader />
       <MixFilterChips value={mixFilter} onChange={setMixFilter} />
       <QuickTiles />
+      <RecapBanner />
       <HomeMixes filter={mixFilter} />
       <PodcastHomeShelf />
       <TopChartSection />

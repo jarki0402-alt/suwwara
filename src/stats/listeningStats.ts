@@ -1,3 +1,4 @@
+import { bestImageUrl, primaryArtistNames } from '../api/mappers';
 import type { Song } from '../api/types';
 import { audioEngine } from '../audio-engine/AudioEngine';
 import type { PlaybackState } from '../audio-engine/types';
@@ -16,6 +17,9 @@ import { useQueueStore } from '../stores/queueStore';
  * pause, a stall, a seek or a laptop asleep never counts as listening. While something plays, one 15-second timer
  * reads the playhead; while nothing does, nothing runs. Counts wait in localStorage (bounded) and go to the server in
  * one small request every 5 minutes, or when the app is put away; offline they simply wait.
+ *
+ * Songs (not episodes) are also counted per song and hour, in the same request, for the listener's own Rekap Suwwara
+ * (server/src/metrics/recap.ts): the only part that says which song, read back by nobody but this account.
  */
 
 type Kind = 'song' | 'podcast';
@@ -28,7 +32,25 @@ interface Bucket {
   skipped: number;
 }
 
+interface SongMeta {
+  songId: string;
+  title: string;
+  artist: string;
+  artistId: string | null;
+  image: string | null;
+}
+interface SongBucket extends SongMeta {
+  hour: number;
+  listenSec: number;
+  plays: number;
+  completed: number;
+}
+
 const STORAGE_KEY = 'suwwara:listening';
+const SONGS_STORAGE_KEY = 'suwwara:listening-songs';
+// A long offline stretch keeps its last 300 song-hours; the server takes as many per report.
+const MAX_SONG_BUCKETS = 300;
+const SONGS_PER_SEND = 60;
 const TICK_MS = 15_000;
 const FLUSH_MS = 5 * 60_000;
 const MAX_BUCKETS = 400; // ~2 weeks of hours with both kinds; the server takes as many per report
@@ -37,9 +59,11 @@ const HOUR_MS = 3_600_000;
 const FINISHED_FRACTION = 0.9;
 
 let buckets = new Map<string, Bucket>();
+let songBuckets = new Map<string, SongBucket>();
 let track: {
   id: string;
   kind: Kind;
+  meta: SongMeta | null;
   duration: number;
   started: boolean;
   ended: boolean;
@@ -71,14 +95,48 @@ function load(): void {
   } catch {
     // Private mode or a broken entry: start from nothing.
   }
+  try {
+    const saved = JSON.parse(localStorage.getItem(SONGS_STORAGE_KEY) ?? '[]') as SongBucket[];
+    if (Array.isArray(saved)) {
+      for (const bucket of saved) {
+        if (bucket && typeof bucket.hour === 'number' && typeof bucket.songId === 'string') songBuckets.set(`${bucket.hour}|${bucket.songId}`, bucket);
+      }
+    }
+  } catch {
+    // Same.
+  }
 }
 
 function save(): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify([...buckets.values()]));
+    localStorage.setItem(SONGS_STORAGE_KEY, JSON.stringify([...songBuckets.values()]));
   } catch {
     // Storage full or blocked: the counts stay in memory until the next send.
   }
+}
+
+function songMeta(song: Song): SongMeta | null {
+  if (isEpisode(song)) return null;
+  return {
+    songId: song.id,
+    title: song.name,
+    artist: primaryArtistNames(song),
+    artistId: song.artists.primary[0]?.id || null,
+    image: bestImageUrl(song.image, '500x500') || null,
+  };
+}
+
+function songBucketFor(meta: SongMeta, at: number): SongBucket {
+  const hour = Math.floor(at / HOUR_MS) * HOUR_MS;
+  const key = `${hour}|${meta.songId}`;
+  let bucket = songBuckets.get(key);
+  if (!bucket) {
+    bucket = { ...meta, hour, listenSec: 0, plays: 0, completed: 0 };
+    songBuckets.set(key, bucket);
+    while (songBuckets.size > MAX_SONG_BUCKETS) songBuckets.delete(songBuckets.keys().next().value!);
+  }
+  return bucket;
 }
 
 function bucketFor(kind: Kind, at: number): Bucket {
@@ -116,7 +174,11 @@ function sample(): void {
   const wall = Date.now();
   const moved = position - track.lastPos;
   // A seek forward jumps the playhead without anyone hearing it: never more than the time that really passed.
-  if (moved > 0) addListening(track.kind, Math.min(moved, (wall - track.lastWall) / 1000 + 1));
+  if (moved > 0) {
+    const heard = Math.min(moved, (wall - track.lastWall) / 1000 + 1);
+    addListening(track.kind, heard);
+    if (track.meta) songBucketFor(track.meta, wall).listenSec += heard;
+  }
   track.furthest = Math.max(track.furthest, position);
   track.lastPos = position;
   track.lastWall = wall;
@@ -130,6 +192,7 @@ function closeTrack(): void {
     const bucket = bucketFor(track.kind, Date.now());
     if (finished) bucket.completed += 1;
     else bucket.skipped += 1;
+    if (finished && track.meta) songBucketFor(track.meta, Date.now()).completed += 1;
   }
   track = null;
 }
@@ -150,6 +213,7 @@ function onEngine(state: PlaybackState): void {
     track = {
       id: song.id,
       kind: isEpisode(song) ? 'podcast' : 'song',
+      meta: songMeta(song),
       duration: 0,
       started: false,
       ended: false,
@@ -166,6 +230,7 @@ function onEngine(state: PlaybackState): void {
     if (!track.started) {
       track.started = true;
       bucketFor(track.kind, Date.now()).started += 1;
+      if (track.meta) songBucketFor(track.meta, Date.now()).plays += 1;
     }
     if (!track.playing) {
       // Counting restarts from here: the time spent paused or loading before was not heard.
@@ -191,9 +256,12 @@ async function send(): Promise<void> {
   if (sending) return;
   sample();
   const batch = [...buckets.values()].filter((bucket) => bucket.listenSec >= 1 || bucket.started || bucket.completed || bucket.skipped);
-  if (batch.length === 0) return;
+  // keepalive requests are capped at 64KB by browsers: a long offline stretch goes out a slice at a time.
+  const songBatch = [...songBuckets.values()].filter((bucket) => bucket.listenSec >= 1 || bucket.plays || bucket.completed).slice(0, SONGS_PER_SEND);
+  if (batch.length === 0 && songBatch.length === 0) return;
   // Taken out before sending, so what is heard meanwhile lands in fresh buckets; put back if the send fails.
   buckets = new Map([...buckets].filter(([, bucket]) => !batch.includes(bucket)));
+  songBuckets = new Map([...songBuckets].filter(([, bucket]) => !songBatch.includes(bucket)));
   sending = true;
   try {
     const response = await fetch('/api/usage/listen', {
@@ -201,7 +269,10 @@ async function send(): Promise<void> {
       // The app may be closing (that is one of the moments this runs): the request has to land anyway.
       keepalive: true,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ buckets: batch.map((bucket) => ({ ...bucket, listenSec: Math.round(bucket.listenSec) })) }),
+      body: JSON.stringify({
+        buckets: batch.map((bucket) => ({ ...bucket, listenSec: Math.round(bucket.listenSec) })),
+        songs: songBatch.map(({ hour, ...bucket }) => ({ ...bucket, at: hour, listenSec: Math.round(bucket.listenSec) })),
+      }),
     });
     if (!response.ok && response.status !== 400) throw new Error(String(response.status));
   } catch {
@@ -212,10 +283,21 @@ async function send(): Promise<void> {
       into.completed += bucket.completed;
       into.skipped += bucket.skipped;
     }
+    for (const bucket of songBatch) {
+      const into = songBucketFor(bucket, bucket.hour);
+      into.listenSec += bucket.listenSec;
+      into.plays += bucket.plays;
+      into.completed += bucket.completed;
+    }
   } finally {
     sending = false;
     save();
   }
+}
+
+/** Sends what is counted so far now (Rekap Suwwara opening wants the last songs in). Resolves once it is sent or failed. */
+export function sendListeningNow(): Promise<void> {
+  return started ? send() : Promise.resolve();
 }
 
 /** Starts counting for the signed-in listener (App.tsx, never for the admin console). Once per app session. */

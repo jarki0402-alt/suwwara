@@ -1,0 +1,114 @@
+/* The story's own poster colours in miniature (RecapStory.module.css, the opening card), so the banner reads as the
+   door to it; the same in light and dark theme, like a cover. */
+.banner {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: auto;
+  min-height: 104px;
+  /* Lined up with the shortcut tiles above (QuickTiles .grid), the view's gap does the spacing. */
+  margin: 0 var(--space-4);
+  padding: 18px 18px 18px 20px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 20px;
+  /* This month's opening-card colours (recapTheme.ts), December's as the fallback. */
+  background: var(--bg, #1b0636);
+  color: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 180ms var(--ease-spring, ease);
+}
+
+.banner:active {
+  transform: scale(0.98);
+}
+
+/* Two lights drifting across: transform only, slow. */
+.glow {
+  position: absolute;
+  inset: -60% -20%;
+  z-index: -1;
+  background:
+    radial-gradient(circle at 20% 30%, var(--a, #ff3d7f) 0%, transparent 45%),
+    radial-gradient(circle at 80% 70%, var(--b, #ff9a3c) 0%, transparent 45%),
+    radial-gradient(circle at 60% 10%, var(--c, rgba(124, 77, 255, 0.9)) 0%, transparent 40%);
+  animation: glow 12s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+@keyframes glow {
+  to {
+    transform: translate3d(-12%, 8%, 0) rotate(12deg) scale(1.1);
+  }
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.kicker {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+
+.title {
+  font-size: 1.3rem;
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--ink, #ffd23f);
+}
+
+.sub {
+  font-size: 0.85rem;
+  font-weight: 600;
+  opacity: 0.9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.covers {
+  display: flex;
+  flex: none;
+  padding-right: 6px;
+}
+
+.cover {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  margin-right: -22px;
+  border-radius: 10px;
+  object-fit: cover;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
+}
+
+.cover:nth-child(1) {
+  transform: rotate(-6deg);
+}
+
+.cover:nth-child(2) {
+  transform: rotate(4deg) translateY(6px);
+}
+
+.cover:nth-child(3) {
+  transform: rotate(10deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glow {
+    animation: none;
+  }
+}

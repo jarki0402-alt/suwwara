@@ -15,6 +15,7 @@ import { ConnectionBanner } from '../components/ConnectionBanner/ConnectionBanne
 import { JamPill } from '../components/JamIndicator/JamIndicator';
 import { NowPlayingView } from '../views/now-playing/NowPlayingView';
 import { VideoTheater } from '../video/VideoTheater';
+import { RecapLayer } from '../recap/RecapLayer';
 import styles from './AppShell.module.css';
 import { BottomNav } from './BottomNav';
 
@@ -133,6 +134,7 @@ function ShellBody() {
       <JamPill />
       <NowPlayingView />
       <VideoTheater />
+      <RecapLayer />
       <JamSheet isOpen={isJamSheetOpen} onClose={closeJamSheet} />
       {joinJamRoomId && <JoinJamSheet isOpen roomId={joinJamRoomId} onClose={closeJoinJamSheet} />}
       {isConnectSheetOpen && <ConnectSheet />}

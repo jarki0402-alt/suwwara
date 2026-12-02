@@ -31,6 +31,7 @@ import { similarRouter } from './routes/similar';
 import { trendingRouter } from './routes/trending';
 import { trendingIdRouter } from './routes/trendingId';
 import { usageRouter } from './routes/usage';
+import { recapRouter } from './routes/recap';
 import { adminStatsRouter } from './routes/adminStats';
 import './metrics/systemSamples';
 import { noteCloudflare } from './metrics/egress';
@@ -85,6 +86,8 @@ app.use('/api', connectRouter);
 app.use('/api', diagnosticsRouter);
 // Session cookie only (no deviceAuth), so like diagnostics it is safe anywhere ahead of authRouter/libraryRouter.
 app.use('/api', usageRouter);
+// Session cookie only, like usage above.
+app.use('/api', recapRouter);
 // Like the routers above, profile (and admin) must sit BEFORE authRouter/libraryRouter, whose router-wide deviceAuth would
 // otherwise answer 401 for them.
 app.use('/api', profileRouter);

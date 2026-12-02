@@ -55,6 +55,7 @@ Pemutar musik dan podcast pribadi bebas iklan (PWA, dipasang di HP/tablet/deskto
 - **Impor dari Spotify** lewat file Exportify (ZIP/CSV dibaca di browser, dicocokkan ke YT Music di background) ([src/import/](./src/import/)).
 - Rekomendasi lokal dari riwayat ([src/recommendation/](./src/recommendation/)), Mix artis/genre, "Dibuat Untukmu": **Temuan Mingguan** dan **Lagi Viral di Indonesia** ([trendingId.ts](./server/src/youtube/trendingId.ts)).
 - Halaman Artis & Album ala Spotify (angka pemutaran riil, bio Wikipedia), nama artis bisa diklik di mana-mana.
+- **Rekap Suwwara** (2026-12): rekap bulanan pribadi gaya story, lihat "Rencana detail: Rekap Suwwara" ([src/recap/](./src/recap/)).
 
 ### Pencarian & jelajah
 - Hasil dari backend (`ytmusic-api`/`youtube-sr`), autocomplete, riwayat pencarian client-side, cari artis.
@@ -382,6 +383,49 @@ Perkiraan 3–4 sesi kerja. Link undangan baru dibagikan ke teman setelah Tahap 
 | Server "menunggu" ditinggalkan setelah? | 24 jam |
 
 ---
+
+## Rencana detail: Rekap Suwwara
+
+**Status:** dikerjakan 2026-12-03 di branch `feat/recap`, diuji lokal (Chrome desktop + WebKit iPhone). Nama: "Rekap Suwwara" (Inggris "Suwwara Recap"), bukan "Wrapped": konsep rekap gaya story umum dipakai, tapi nama dan tampilan khas Spotify bukan milik kita.
+
+### Data
+- Sebelumnya server sengaja tidak tahu lagu apa yang didengar (hanya menit/jumlah per jam untuk admin). Rekap butuh per lagu, jadi tabel baru `recap_plays` (akun, hari WIB, lagu, judul, artis, cover, putar, selesai, detik dengar). Dibaca **hanya oleh akun itu sendiri**, tidak ada tampilan admin. Disimpan 400 hari.
+- Sumbernya laporan dengar yang sudah ada ([listeningStats.ts](./src/stats/listeningStats.ts), tiap 5 menit / saat app ditutup), ditambah daftar `songs`: tanpa request baru. Maks 60 lagu per kiriman (batas 64KB `keepalive`), 300 tertahan offline. Server menampung di memori lalu menulis sekali semenit, peta pending dibatasi 5000 ([metrics/recap.ts](./server/src/metrics/recap.ts)).
+- Menit total & grafik jam diambil dari `usage_hourly` (sudah tercatat sejak sebelum rekap ada, 90 hari), jadi Desember 2026 tetap punya total menit walau per lagu baru mulai 3 Desember.
+
+### Kapan muncul (diatur admin)
+- Konsol admin → tab **Rekap** ([RecapPanel.tsx](./src/views/admin/RecapPanel.tsx), tabel `recap_settings`, aturan murni di [recapSchedule.ts](./server/src/metrics/recapSchedule.ts)):
+  - **Nyala/Mati**: mati = banner hilang dan rekap tidak bisa dibuka; lagu tetap dicatat.
+  - **Tanggal tampil** (dari, sampai; kalender WIB). "Dari" lebih besar dari "sampai" berarti melewati akhir bulan: 28 sampai 7 = tanggal 28 sampai akhir bulan, lalu 1 sampai 7 bulan berikutnya. Tanggal 28 karena Februari tidak punya tanggal 30.
+  - **Isi rekap**: otomatis (bulan yang sedang berakhir, lalu yang baru lewat), bulan sebelumnya, atau bulan berjalan.
+  - **Rekap bulan** (centang Jan sampai Des): rekap bulan apa saja yang muncul, dihitung dari bulan yang direkap, bukan bulan saat banner tampil.
+  - **Tampilkan sekarang**: muncul di luar jadwal sampai dimatikan.
+  - Ringkasan hari ini: tampil atau tidak, bulan yang ditampilkan, berapa pendengar yang rekapnya siap (hitungan saja).
+- Bawaan: nyala, semua bulan, tanggal 28 sampai 7, otomatis. Mulai tanggal 28 orang melihat "bulan ini" yang hampir genap, dan sampai tanggal 7 bulan berikutnya rekap yang sudah lengkap.
+- Banner di Beranda muncul hanya saat jadwal terbuka dan rekap si pendengar siap (min. 3 lagu dan 15 menit). Bulan sebelumnya bisa dipilih di kartu pembuka. Perubahan jadwal sampai ke HP dalam 10 menit (cache banner).
+
+### Isi (kartu story layar penuh)
+Pembuka (nama bulan besar) → total menit (angka menghitung naik) + jumlah putar/lagu/artis → artis nomor satu (foto potret dari pencarian artis, cache 7 hari) → 5 artis teratas → lagu paling sering diputar → 5 lagu teratas → jam favorit + julukan (Si Pagi Cerah, Teman Siang, Penikmat Senja, Anak Malam, Burung Hantu) dengan grafik 24 jam → hari aktif, rekor beruntun, hari paling seru → menit podcast (kalau ≥ 10) → ringkasan + **Bagikan** (gambar 1080×1920 digambar di HP, lewat lembar berbagi sistem atau diunduh).
+
+### Tampilan berganti tiap bulan
+- Warna: satu set palet kartu (Desember 2026, yang pertama dibuat) diputar di roda warna dengan sudut berbeda tiap bulan (bulan berurutan berjarak minimal 60°), jadi kontras dan harmoni tiap kartu tetap terjaga. Warna aksen dijaga cukup terang agar terbaca ([recapTheme.ts](./src/recap/recapTheme.ts)).
+- Gerakan latar: satu dari empat (melayang, berputar, berdenyut, menyapu) dan satu dari tiga tata letak cahaya, bergiliran mulai Desember 2026. Banner Beranda dan gambar bagikan ikut warna bulannya.
+- Tetap hanya animasi transform, dan hanya kartu yang sedang tampil yang bergerak.
+
+### Lagu pengiring
+- Lagu teratas si pendengar sendiri diputar di belakang kartu, mulai detik 45 (bukan intro), berganti di beberapa kartu dengan fade: pembuka/menit = lagu #3, kartu artis = lagu teratas artis nomor satu, kartu lagu & ringkasan = lagu #1, jam/hari/podcast = lagu #2 ([recapSoundtrack.ts](./src/recap/recapSoundtrack.ts)).
+- Elemen `<audio>` sendiri, dibuat di dalam ketukan banner (syarat iPhone). Pemutar utama dijeda selama rekap dan dilanjutkan saat ditutup kalau tadinya main; antrean, lock screen, dan hitungan dengar tidak tersentuh (soundtrack tidak ikut terhitung ke rekap). Tombol bisu di pojok kanan atas. Tidak berbunyi saat Jam atau saat HP jadi remote.
+- iPhone tidak mengizinkan halaman mengatur volume, jadi di sana pergantian lagu berupa potongan bersih, bukan fade.
+
+### Interaksi & performa
+- Geser (scroll-snap, satu kartu per layar) atau ketuk seperti story (sepertiga kiri mundur, sisanya maju), panah/Spasi di keyboard, Escape/Back menutup. Bilah progres di atas.
+- Latar tiap kartu: 3 gradien besar yang hanya bergeser (transform, tanpa filter blur) + grain statis; hanya kartu yang tampil yang beranimasi. `prefers-reduced-motion` dihormati.
+- Story dimuat sebagai chunk terpisah saat pertama dibuka; banner meminta data sekali per 10 menit.
+
+### Tahap berikut (belum)
+- Rekap tahunan (Desember 2027, setelah datanya setahun).
+- "Hapus riwayat" di Pengaturan ikut menghapus data rekap.
+- Ketuk lagu di kartu untuk langsung memutarnya.
 
 ## Sengaja tidak dikerjakan (dan alasannya)
 

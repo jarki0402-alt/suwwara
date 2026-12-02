@@ -19,6 +19,7 @@ suwwara/
 │   ├── stores/         Zustand stores (player, queue, library, history, settings, ui, jam)
 │   ├── recommendation/ mesin rekomendasi & trending berbasis histori lokal
 │   ├── video/           video musik (Lagu | Video): VideoSurface mengikuti audio, VideoTheater layar penuh
+│   ├── recap/           Rekap Suwwara: banner Beranda + story bulanan layar penuh, gambar untuk dibagikan
 │   ├── i18n/            dua bahasa (Indonesia bawaan + Inggris): t()/useT(), kamus Inggris di i18n/en/ (dimuat lazy)
 │   ├── lyrics/         parser LRC, sinkronisasi + koreksi waktu lirik (data dari backend /api/lyrics)
 │   ├── views/          layar: home, search, library, queue, now-playing, settings
@@ -33,7 +34,7 @@ suwwara/
 │       ├── routes/      /api/audio, /api/video (video musik, HLS adaptif 240p–1080p), /api/auth, /api/library, /api/jam (+ search/browse/details/similar/trending, dipertahankan sebagai fallback lokal — lihat nginx.conf)
 │       ├── db/           koneksi Postgres + schema (accounts, devices, library_snapshots, audio_cache)
 │       ├── auth/         sesi/cookie, sandi scrypt, pembatas login, audit, deviceAuth
-│       ├── metrics/      pemakaian bandwidth per hari + statistik resolve (dashboard admin)
+│       ├── metrics/      pemakaian bandwidth per hari + statistik resolve (dashboard admin) + data Rekap Suwwara per lagu (recap.ts)
 │       ├── diagnostics/  laporan gangguan pemutaran dari perangkat (in-memory, maks 200, tab admin Pemutaran)
 │       ├── connect/      hub in-memory perangkat per akun (kontrol jarak jauh) + sesi pemutaran akun (Postgres)
 │       ├── library/      penggabungan library dua akun

@@ -25,6 +25,19 @@ Aplikasi sudah punya alur inti lengkap: cari lagu → putar → antrean/shuffle/
 - **Containerized**: `Dockerfile` (frontend, nginx:alpine, ~69MB) + `server/Dockerfile` (backend, node:22-alpine + python3/yt-dlp, ~299MB) + `docker-compose.yml`. Diverifikasi end-to-end (build, health check, search, resolve+stream audio asli lewat yt-dlp di dalam container, render UI lewat browser) — lihat entri di bawah.
 - **Tema terang/gelap manual**: bisa dipilih di Pengaturan (Sistem/Terang/Gelap), bukan cuma ikut `prefers-color-scheme` OS. Lihat `useThemeSync`, `theme.css`, `settingsStore.ts`.
 
+## Perubahan terbaru · 2026-12-03 (Rekap Suwwara)
+
+Rekap bulanan pribadi gaya story ([src/recap/](./src/recap/)), detail di PRD "Rencana detail: Rekap Suwwara".
+- **Pencatatan per lagu**: laporan dengar yang sudah jalan kini ikut membawa daftar lagu (judul, artis, cover, putar, selesai, detik), tanpa request baru. Server menyimpannya di tabel baru `recap_plays` per hari WIB, ditulis sekali semenit, dibaca hanya oleh akun itu sendiri ([metrics/recap.ts](./server/src/metrics/recap.ts), [routes/recap.ts](./server/src/routes/recap.ts)).
+- **Banner Beranda** muncul otomatis kalau bulan itu sudah cukup isinya; 7 hari pertama bulan baru menampilkan bulan sebelumnya.
+- **Story layar penuh**: menit dengar, artis & lagu teratas (foto potret artis), jam favorit + julukan, hari aktif & rekor beruntun, podcast, ringkasan + Bagikan (gambar 1080×1920 dibuat di HP). Geser atau ketuk, latar gradien bergerak per kartu (hanya transform, hanya kartu yang tampil).
+- **Lagu pengiring**: lagu teratas pendengar diputar di belakang kartu (mulai detik 45, berganti di kartu artis, lagu, dan jam favorit, dengan fade), tombol bisu, pemutar utama dijeda lalu dilanjutkan saat rekap ditutup. Judul bulan tidak lagi terpotong di tengah kata ("Decembe / r").
+- **Jadwal di konsol admin** (tab Rekap): nyala/mati, tanggal tampil (bisa melewati akhir bulan, bawaan 28 sampai 7), isi otomatis/bulan sebelumnya/bulan berjalan, rekap bulan apa saja, "Tampilkan sekarang", plus jumlah pendengar yang rekapnya siap.
+- **Hari aktif, rekor beruntun, hari paling seru** juga memakai menit per jam yang sudah tercatat sejak dulu, jadi Desember 2026 terhitung sejak tanggal 1, bukan sejak rekap diluncurkan.
+- **Tampilan berganti tiap bulan**: palet kartu diputar di roda warna per bulan, gerakan latar (melayang, berputar, berdenyut, menyapu) dan tata letak cahaya bergiliran; banner dan gambar bagikan ikut. Server menolak rekap di luar jadwal. Test jadwal di [tests/server/recapSchedule.test.ts](./tests/server/recapSchedule.test.ts).
+- **Service worker**: permintaan gambar CORS tidak lagi dilayani dari cache gambar (respons opaque menolak CORS, cover hilang dari gambar bagikan).
+- Diuji di Docker: pemutaran asli tercatat ke `recap_plays`, story tampil di Chrome desktop dan WebKit iPhone. Build, lint, 297 test lolos.
+
 ## Perubahan terbaru · 2026-12-01 (Build bot Discord ramah VM 1GB)
 
 Build pertama bot di VM membuat SSH putus: `up --build discord-bot` ikut membangun backend, dan Dockerfile bot menjalankan `npm ci` di dua stage sekaligus plus `tsc`, di atas Suwwara yang sedang jalan. Dockerfile kini satu `npm ci`, `tsc` dengan heap dibatasi 384MB (gagal cepat, bukan menyeret VM), lalu `npm prune --omit=dev` dan `node_modules` disalin ke runtime. DEPLOY.md §16: build bot saja (`docker compose --profile discord build discord-bot` lalu `up -d --no-deps discord-bot`), swap sementara bila RAM tipis, cara pulih kalau SSH putus.

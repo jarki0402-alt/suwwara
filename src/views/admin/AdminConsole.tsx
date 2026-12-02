@@ -10,8 +10,9 @@ import styles from './AdminConsole.module.css';
 import panelStyles from './AdminView.module.css';
 import { UsersPanel } from './UsersPanel';
 import { PodcastPicksPanel } from './PodcastPicksPanel';
+import { RecapPanel } from './RecapPanel';
 
-type Tab = 'ringkasan' | 'pengguna' | 'pemakaian' | 'laporan' | 'sistem' | 'pemutaran' | 'podcast' | 'keamanan' | 'akun';
+type Tab = 'ringkasan' | 'pengguna' | 'pemakaian' | 'laporan' | 'sistem' | 'pemutaran' | 'podcast' | 'rekap' | 'keamanan' | 'akun';
 const TABS: Array<{ id: Tab; label: string; icon: IconName }> = [
   { id: 'ringkasan', label: 'Ringkasan', icon: 'home' },
   { id: 'pengguna', label: 'Pengguna', icon: 'users' },
@@ -20,6 +21,7 @@ const TABS: Array<{ id: Tab; label: string; icon: IconName }> = [
   { id: 'sistem', label: 'Sistem', icon: 'database' },
   { id: 'pemutaran', label: 'Pemutaran', icon: 'speaker' },
   { id: 'podcast', label: 'Podcast', icon: 'podcast' },
+  { id: 'rekap', label: 'Rekap', icon: 'clock' },
   { id: 'keamanan', label: 'Keamanan', icon: 'queue' },
   { id: 'akun', label: 'Akun', icon: 'artist' },
 ];
@@ -148,6 +150,7 @@ export default function AdminConsole() {
               {tab === 'sistem' && <SystemPanel />}
               {tab === 'pemutaran' && <PlaybackPanel />}
               {tab === 'podcast' && <PodcastPicksPanel onOpenUser={openUser} />}
+              {tab === 'rekap' && <RecapPanel />}
               {tab === 'keamanan' && <SecurityPanel />}
               {tab === 'akun' && <AccountPanel />}
             </>

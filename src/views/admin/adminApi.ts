@@ -260,6 +260,24 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
 }
 
+/** Rekap Suwwara's schedule (server/src/metrics/recapSettings.ts). */
+export interface RecapSettings {
+  enabled: boolean;
+  months: number[];
+  fromDay: number;
+  toDay: number;
+  showMonth: 'auto' | 'previous' | 'current';
+  forceShow: boolean;
+}
+
+export interface RecapAdminState {
+  settings: RecapSettings;
+  window: { open: boolean; month: string; reason: 'open' | 'off' | 'month' | 'day' };
+  /** Listeners with any listening in that month, and those with enough for a recap. Counts only. */
+  listeners: number;
+  ready: number;
+}
+
 export interface PodcastPick {
   channelId: string;
   name: string;
@@ -298,6 +316,8 @@ export const adminApi = {
   unlock: (key: string) => call<void>('/locks/unlock', { method: 'POST', body: JSON.stringify({ key }) }),
   playbackReports: () => call<{ reports: PlaybackReport[] }>('/playback-reports').then((r) => r.reports),
   clearPlaybackReports: () => call<void>('/playback-reports', { method: 'DELETE' }),
+  recap: () => call<RecapAdminState>('/recap'),
+  saveRecap: (settings: RecapSettings) => call<RecapAdminState>('/recap', { method: 'PUT', body: JSON.stringify(settings) }),
 };
 
 /** The backup YouTube account (server/ytdlp-service/main.py), used only after YouTube refuses an anonymous resolve. */

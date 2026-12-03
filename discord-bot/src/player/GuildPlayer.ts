@@ -25,7 +25,8 @@ const IDLE_LEAVE_MS = 3 * 60 * 1000;
 /** Network-type failures in a row before the player stops trying, so a dead network does not burn the whole queue. */
 const MAX_CONSECUTIVE_FAILURES = 3;
 
-export type DestroyReason = 'stopped' | 'empty' | 'disconnected' | 'error';
+/** `empty`: nobody left in the voice channel; `idle`: the queue ran out and nothing played since. */
+export type DestroyReason = 'stopped' | 'empty' | 'idle' | 'disconnected' | 'error';
 
 export interface GuildPlayerDeps {
   suwwara: SuwwaraClient;
@@ -341,7 +342,7 @@ export class GuildPlayer extends EventEmitter {
       this.idleSince ??= now;
       // With /bebas on an idle player means autoplay found nothing; try again, but still leave after the same wait.
       if (this.bebasOn) void this.maybeRefill();
-      if (now - this.idleSince >= IDLE_LEAVE_MS) return this.destroy('empty');
+      if (now - this.idleSince >= IDLE_LEAVE_MS) return this.destroy('idle');
     }
   }
 }

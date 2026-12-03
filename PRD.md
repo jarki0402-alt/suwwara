@@ -191,7 +191,7 @@ Kartu (embed) Discord, bukan teks polos. Semua gambar adalah sampul asli dari su
 
 - Opsional: **channel khusus** (mis. `#lagu`): link/judul yang ditempel di sana langsung masuk antrean tanpa perintah. Butuh Message Content Intent. Pesan dari bot lain diabaikan.
 - `/ganti`, `/diem`, dan tombol hanya untuk orang yang berada **di voice channel yang sama** dengan bot.
-- Bot keluar sendiri setelah voice channel kosong 3 menit, atau 3 menit tanpa lagu yang diputar.
+- Bot keluar sendiri setelah voice channel kosong 3 menit, atau 3 menit tanpa lagu yang diputar, dengan satu pesan silent yang menyebut alasannya.
 
 ### Sumber link
 Prinsip: YouTube/YT Music diputar langsung. Sumber lain hanya dibaca metadatanya (judul, artis, durasi), lalu dicocokkan ke lagu YT Music. Audio Spotify/Apple Music/Deezer/Tidal ber-DRM dan tidak pernah diambil.

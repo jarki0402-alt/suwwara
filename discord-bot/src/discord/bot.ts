@@ -18,7 +18,7 @@ import {
 } from 'discord.js';
 import type { Config } from '../config';
 import { log } from '../log';
-import type { GuildPlayer } from '../player/GuildPlayer';
+import type { DestroyReason, GuildPlayer } from '../player/GuildPlayer';
 import { PlayerLimitError, PlayerManager } from '../player/manager';
 import { RateLimiter } from '../security/rateLimit';
 import { LIMIT, longDuration, safeLine } from '../security/text';
@@ -68,6 +68,11 @@ const RESOLVE_TIMEOUT_MS = 5 * 60 * 1000;
 const DROP_MAX_CHARS = 300;
 /** /status "24 jam" numbers come from here; one entry per song started, so a hard cap keeps it bounded. */
 const MAX_RECENT_PLAYS = 5_000;
+
+const LEAVE_NOTICE: Partial<Record<DestroyReason, string>> = {
+  empty: 'Suwwara keluar dari voice karena tidak ada yang mendengarkan selama 3 menit. Pakai /mulai untuk memutar lagi.',
+  idle: 'Antrean sudah habis, Suwwara keluar dari voice. Pakai /mulai untuk memutar lagi.',
+};
 
 /** Either a slash command's deferred reply or a reply to a message in the drop channel, first show sends, later edit. */
 interface Responder {
@@ -708,12 +713,16 @@ export class SuwwaraBot {
       // Silent like the queue's own cards: a skipped song is news for whoever looks, not a reason to ping everyone.
       void this.sendToGuild(guildId, text(`${safeLine(track.title, 150)} tidak bisa diputar, dilewati. ${safeLine(message, 300)}`), true);
     });
-    player.on('destroyed', () => {
+    player.on('destroyed', (reason: DestroyReason) => {
       this.lyrics.stopGuild(guildId);
       const ui = this.ui.get(guildId);
       const last = ui?.lastCard;
       if (ui) ui.lastCard = null;
       void last?.edit({ components: [], allowedMentions: NO_PINGS }).catch(() => {});
+      // Leaving on its own deserves a word, or the bot just vanishes from voice; silent, like the queue's cards, since
+      // whoever reads it later needs no ping. /diem and Berhenti say nothing more: the one who pressed them knows.
+      const notice = LEAVE_NOTICE[reason];
+      if (notice) void this.sendToGuild(guildId, text(notice), true);
     });
   }
 

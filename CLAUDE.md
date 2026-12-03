@@ -50,7 +50,7 @@ docker compose logs -f bgutil-provider
 
 Jalankan `npm run build` + `npm run test` sebelum menganggap perubahan frontend selesai. Jalankan `npm --prefix server run build` sebelum menganggap perubahan backend selesai — lalu **selalu tes lewat Docker** (`docker compose up -d --build`), bukan cuma percaya type-check, karena bug-bug paling parah di project ini (audio putus di detik 30, dsb.) cuma kelihatan pas jalan beneran di container/device asli.
 
-Tidak ada CI otomatis terdeteksi di repo ini — verifikasi manual (Docker + curl/Playwright/device asli) adalah jalan satu-satunya sejauh ini.
+CI hanya membangun image: [.github/workflows/images.yml](./.github/workflows/images.yml) membangun 4 image (`backend`, `frontend`, `ytdlp-service`, `discord-bot`) di setiap push ke `main` dan menyimpannya di ghcr.io; VM produksi cuma `docker compose pull` + `up -d`, **tidak build lagi** (lihat [DEPLOY.md](./DEPLOY.md) "Deploy biasa berikutnya"). Test tidak dijalankan di CI: verifikasi manual (Docker + curl/Playwright/device asli) tetap jalan satu-satunya.
 
 ## Aturan kode — spesifik biar efisien di RAM 1GB
 

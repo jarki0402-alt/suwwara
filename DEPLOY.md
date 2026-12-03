@@ -289,7 +289,7 @@ Bot yang memutar lagu Suwwara di voice channel Discord. Container terpisah (`dis
 5. **Jalankan**:
 ```bash
 docker compose up -d                 # sekali: backend ikut jaringan "bot" (recreate beberapa detik)
-docker compose --profile discord build discord-bot           # build bot SAJA (bukan backend/frontend)
+docker compose --profile discord pull discord-bot            # unduh image bot dari ghcr.io (dibangun GitHub Actions)
 docker compose --profile discord up -d --no-deps discord-bot
 docker compose logs -f discord-bot   # harus ada "masuk sebagai bot" dan "online sebagai Suwwara#..."
 ```
@@ -308,7 +308,7 @@ Prosesnya keluar sendiri setelah "akun bot dibuat" (`process.exit`: tanpa itu ko
 
 **Supaya teman bisa menambahkan sendiri**: Developer Portal → Installation → Install Link "Discord Provided Link", centang Guild Install saja, scope `bot` + `applications.commands`, izin View Channels, Send Messages, Embed Links, Read Message History, Connect, Speak → profil bot punya tombol **Add App**. Server baru menunggu tombol Setujui di DM pemilik. Jangan daftarkan ke direktori bot (alasan di PRD, "Rilis ke publik").
 
-**Jangan `up --build discord-bot` tanpa `--no-deps` di VM**: itu ikut membangun ulang backend (dependensinya) bersamaan dengan bot, dan e2-micro kehabisan RAM sampai SSH putus (kejadian 2026-12-01). Build pertama bot ~3–5 menit; kalau VM baru saja dipakai build frontend/backend atau `free -h` menunjukkan "available" < 250MB, pasang swap sementara dulu (langkah 4 di atas). Kalau SSH terlanjur putus: tunggu 3–5 menit, coba lagi; kalau tetap tidak bisa, Google Cloud Console → VM → **Reset**. Semua container Suwwara `restart: unless-stopped`, jadi hidup lagi sendiri.
+**Jangan build di VM** (image bot sudah dibangun GitHub Actions, lihat "Deploy biasa berikutnya"). Kalau terpaksa build lokal di VM: **jangan `up --build discord-bot` tanpa `--no-deps`**: itu ikut membangun ulang backend (dependensinya) bersamaan dengan bot, dan e2-micro kehabisan RAM sampai SSH putus (kejadian 2026-12-01). Build pertama bot ~3–5 menit; kalau VM baru saja dipakai build frontend/backend atau `free -h` menunjukkan "available" < 250MB, pasang swap sementara dulu (langkah 4 di atas). Kalau SSH terlanjur putus: tunggu 3–5 menit, coba lagi; kalau tetap tidak bisa, Google Cloud Console → VM → **Reset**. Semua container Suwwara `restart: unless-stopped`, jadi hidup lagi sendiri.
 
 Mematikan: `docker compose stop discord-bot`. Token bocor: Reset Token di portal, isi `.env`, jalankan ulang langkah 5. Kualitas: naikkan bitrate voice channel ke 96 kbps (Edit Channel, tanpa boost).
 
@@ -330,19 +330,32 @@ docker compose up -d --force-recreate backend frontend
 ```
 Tabel baru (`users`, `sessions`, `profiles`, dst.) tidak mengganggu versi lama; tidak perlu dihapus. Bila data rusak, restore cadangan langkah 1. Setelah selesai, kembali ke terbaru dengan `git checkout main`.
 
-## Deploy biasa berikutnya
+## Deploy biasa berikutnya (image dari GitHub Actions, tanpa build di VM)
 
+Sejak 2026-12-03 image dibangun di server GitHub ([.github/workflows/images.yml](./.github/workflows/images.yml)) setiap push ke `main`, lalu disimpan di ghcr.io (`ghcr.io/jarki0402-alt/suwwara-{backend,frontend,ytdlp-service,discord-bot}`). VM hanya mengunduh image jadi: tidak ada lonjakan RAM, tidak ada swap, tidak ada `context deadline exceeded` (build di VM pernah 32 menit lalu gagal).
+
+1. Di Mac: `git push origin main`.
+2. Tunggu tanda centang hijau di tab **Actions** repo GitHub (±2–6 menit; yang tidak berubah selesai dalam detik karena cache).
+3. Di VM:
 ```bash
-git pull
-docker compose build backend && docker compose build frontend   # hanya yang berubah bila mau
-docker compose up -d --force-recreate backend frontend
-docker compose ps && docker compose logs backend | tail -20
+cd ~/suwwara
+git pull                                                  # docker-compose.yml, nginx, dsb. ikut terbaru
+docker compose pull backend frontend ytdlp-service        # hanya mengunduh yang berubah
+docker compose up -d                                      # mengganti container yang image-nya berubah saja
+docker compose --profile discord pull discord-bot && docker compose --profile discord up -d --no-deps discord-bot   # bila bot dipakai
+docker compose ps && docker compose logs --tail=20 backend
+docker image prune -f                                     # buang image lama tanpa nama (bukan cache build)
 ```
 
-**Jangan `docker builder prune` di setiap deploy**: itu membuang cache build, sehingga deploy berikutnya meng-install ulang semua dependency dari nol (±7 menit di e2-micro, `npm ci` backend saja ±4 menit). Dengan cache, hanya langkah yang berubah yang dibangun ulang. Cek disk sesekali dengan `df -h /`; baru kalau **Use% di atas ±80%**, bersihkan cache yang sudah lebih dari 30 hari saja:
-```bash
-docker builder prune -f --filter until=720h
-```
+**Jangan pakai `--build` di VM** (`up -d --build` membangun lagi di VM, kembali lambat). `build:` di compose tetap ada untuk laptop: `docker compose up -d --build` di Mac jalan seperti biasa.
+
+**Pertama kali saja**: paket image baru di ghcr.io bisa berstatus *Private* walau repo publik, dan `docker compose pull` di VM lalu gagal `unauthorized`/`denied`. Buka GitHub → profil jarki0402-alt → **Packages** → tiap `suwwara-*` → **Package settings** → **Change visibility** → **Public**. Isinya hanya kode yang memang sudah publik di repo (`.env` dan `youtube-account/` tidak pernah ada di GitHub).
+
+**Perbarui yt-dlp** (YouTube berubah, resolve mulai gagal): GitHub → Actions → **images** → **Run workflow**, centang "Bangun ulang ytdlp-service tanpa cache", lalu di VM `docker compose pull ytdlp-service && docker compose up -d ytdlp-service`.
+
+**Rollback**: setiap image juga diberi tag sha pendek commit-nya (lihat `git log --oneline`). Di `.env` VM isi `SUWWARA_TAG=<sha>` lalu `docker compose pull && docker compose up -d`; kosongkan lagi untuk kembali ke `latest`. Kode di VM (`git checkout <sha>`) sebaiknya disamakan bila `docker-compose.yml`/nginx ikut berubah.
+
+**Sisa build lama**: image `suwwara-backend`, `suwwara-frontend`, `suwwara-ytdlp-service`, `suwwara-discord-bot` (tanpa `ghcr.io/`) dan cache build dari masa build di VM tidak dipakai lagi. Setelah image ghcr.io terbukti jalan, boleh dihapus sekali untuk melegakan disk: `docker image rm suwwara-backend suwwara-frontend suwwara-ytdlp-service suwwara-discord-bot` lalu `docker builder prune -f`.
 
 ## Masalah umum
 

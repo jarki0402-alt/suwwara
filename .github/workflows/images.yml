@@ -1,0 +1,83 @@
+# Builds Suwwara's images on GitHub's machines and stores them in GitHub Container Registry (ghcr.io), so the 1GB VM
+# only downloads finished images (`docker compose pull`) instead of building them. Building on the VM took 3-30 minutes,
+# pushed it deep into swap, and once failed outright ("commit failed: context deadline exceeded", 2026-12-03).
+#
+# Every push to main builds all four; layers that did not change come from the Actions cache, so an untouched image
+# rebuilds in seconds and keeps the same content. Tags: `latest` and the commit's short sha (for rollback, see DEPLOY.md).
+# Images hold only what is in git: .env and youtube-account/ are gitignored, so they never exist in this checkout.
+name: images
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      refresh_ytdlp:
+        description: "Bangun ulang ytdlp-service tanpa cache (ambil yt-dlp terbaru)"
+        type: boolean
+        default: false
+
+# A newer push makes an older run pointless: only the newest commit's images matter.
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            context: ./server
+            file: ./server/Dockerfile
+          - name: frontend
+            context: .
+            file: ./Dockerfile
+          - name: ytdlp-service
+            context: ./server/ytdlp-service
+            file: ./server/ytdlp-service/Dockerfile
+          - name: discord-bot
+            context: .
+            file: ./discord-bot/Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Short sha
+        run: echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          # The VM (GCP e2-micro) is x86_64; one platform keeps builds fast and pulls small.
+          platforms: linux/amd64
+          push: true
+          # No provenance/SBOM attestations: they add extra manifests the VM has to fetch and unpack for nothing.
+          provenance: false
+          sbom: false
+          # The ytdlp-service Dockerfile upgrades yt-dlp to the newest release, but a cached layer keeps the old one;
+          # the manual "refresh" run skips the cache for that image only.
+          no-cache: ${{ matrix.name == 'ytdlp-service' && inputs.refresh_ytdlp == true }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/suwwara-${{ matrix.name }}:latest
+            ghcr.io/${{ github.repository_owner }}/suwwara-${{ matrix.name }}:${{ env.SHORT_SHA }}

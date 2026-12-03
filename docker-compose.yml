@@ -1,6 +1,10 @@
 # Container logs are unbounded by default (json-file, no rotation). On this VM's small
 # disk a chatty service — the backend logs every yt-dlp resolve — would eventually fill
 # it. 3 x 10MB per service is plenty to debug from and can never grow past that.
+# Images: built by GitHub Actions (.github/workflows/images.yml) and pulled from ghcr.io, so the 1GB VM never builds:
+#   docker compose pull backend frontend ytdlp-service && docker compose up -d
+# SUWWARA_TAG (in .env) pins every image to one commit's short sha for a rollback; empty = latest. The `build:` entries
+# stay for a laptop: `docker compose up -d --build` builds locally under the same names, exactly as before.
 x-logging: &default-logging
   driver: json-file
   options:
@@ -30,6 +34,7 @@ services:
 
   backend:
     logging: *default-logging
+    image: ghcr.io/jarki0402-alt/suwwara-backend:${SUWWARA_TAG:-latest}
     build:
       context: ./server
     restart: unless-stopped
@@ -84,6 +89,7 @@ services:
 
   ytdlp-service:
     logging: *default-logging
+    image: ghcr.io/jarki0402-alt/suwwara-ytdlp-service:${SUWWARA_TAG:-latest}
     build:
       context: ./server/ytdlp-service
     restart: unless-stopped
@@ -113,6 +119,7 @@ services:
 
   frontend:
     logging: *default-logging
+    image: ghcr.io/jarki0402-alt/suwwara-frontend:${SUWWARA_TAG:-latest}
     build:
       context: .
     restart: unless-stopped
@@ -127,11 +134,12 @@ services:
   # Optional extra: the Discord bot (discord-bot/, PRD "Rencana detail: Bot Discord"). It uses the backend as an
   # ordinary signed-in account and changes nothing in the PWA or desktop app. Off unless asked for, so a plain
   # `docker compose up -d` never starts it without its .env settings:
-  #   docker compose --profile discord up -d --build discord-bot
+  #   docker compose --profile discord pull discord-bot && docker compose --profile discord up -d --no-deps discord-bot
   # Stop it any time with `docker compose stop discord-bot`; Suwwara itself is unaffected.
   discord-bot:
     logging: *default-logging
     profiles: ["discord"]
+    image: ghcr.io/jarki0402-alt/suwwara-discord-bot:${SUWWARA_TAG:-latest}
     build:
       context: .
       dockerfile: discord-bot/Dockerfile

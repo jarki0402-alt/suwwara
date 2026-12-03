@@ -77,7 +77,7 @@ interface Responder {
 interface GuildUi {
   /** Text channel of the last command, where "Sedang diputar" cards go. */
   textChannelId: string | null;
-  /** The live "Sedang diputar" card: the queue moving on edits it in place, a new one replaces it when someone plays. */
+  /** The previous "Sedang diputar" card, so its buttons can be taken away when the next one is posted. */
   lastCard: Message | null;
 }
 
@@ -705,7 +705,8 @@ export class SuwwaraBot {
       void this.postNowPlaying(player, fresh);
     });
     player.on('trackError', (track: Track, message: string) => {
-      void this.sendToGuild(guildId, text(`${safeLine(track.title, 150)} tidak bisa diputar, dilewati. ${safeLine(message, 300)}`));
+      // Silent like the queue's own cards: a skipped song is news for whoever looks, not a reason to ping everyone.
+      void this.sendToGuild(guildId, text(`${safeLine(track.title, 150)} tidak bisa diputar, dilewati. ${safeLine(message, 300)}`), true);
     });
     player.on('destroyed', () => {
       this.lyrics.stopGuild(guildId);
@@ -716,43 +717,32 @@ export class SuwwaraBot {
     });
   }
 
-  private async sendToGuild(guildId: string, payload: Payload): Promise<Message | null> {
+  private async sendToGuild(guildId: string, payload: Payload, silent = false): Promise<Message | null> {
     const channelId = this.ui.get(guildId)?.textChannelId;
     if (!channelId) return null;
     const channel = this.client.channels.cache.get(channelId) ?? (await this.client.channels.fetch(channelId).catch(() => null));
     if (!channel || !channel.isSendable()) return null;
-    return channel.send(payload).catch((e: unknown) => {
+    return channel.send(silent ? { ...payload, flags: MessageFlags.SuppressNotifications } : payload).catch((e: unknown) => {
       log.warn('bot', `kirim pesan gagal di ${guildId}`, asError(e));
       return null;
     });
   }
 
   /**
-   * A new card (a message, so the channel's members are notified) only when someone starts a song. The queue moving
-   * on, a skip, or /bebas picking the next song edits the card already there: an edit notifies nobody, so a long
-   * session is not a notification per song. A card in another channel than the last command's, or one deleted, is
-   * replaced by a new one, as the edit would land where nobody is looking.
+   * Every song gets its card, so the channel keeps the history of what played. Only a song someone started (from
+   * silence, /ganti) notifies; the queue moving on, a skip or a /bebas pick is posted silent (Discord's @silent: shown,
+   * no push or sound), otherwise a long session would ping the whole server once per song.
    */
   private async postNowPlaying(player: GuildPlayer, fresh: boolean): Promise<void> {
     const ui = this.uiFor(player.guildId);
     const previous = ui.lastCard;
-    if (!fresh && previous && previous.channelId === ui.textChannelId) {
-      const edited = await previous.edit({ ...nowPlayingCard(player), allowedMentions: NO_PINGS }).then(
-        () => true,
-        () => false,
-      );
-      if (edited) {
-        // Stopped while the edit was on its way: the buttons the edit put back would control nothing.
-        if (this.players.get(player.guildId) !== player) void previous.edit({ components: [], allowedMentions: NO_PINGS }).catch(() => {});
-        return;
-      }
-    }
     ui.lastCard = null;
     // Old cards lose their buttons so the chat is not a wall of dead controls.
     void previous?.edit({ components: [], allowedMentions: NO_PINGS }).catch(() => {});
-    const message = await this.sendToGuild(player.guildId, nowPlayingCard(player));
+    const message = await this.sendToGuild(player.guildId, nowPlayingCard(player), !fresh);
     if (message && this.players.get(player.guildId) === player) ui.lastCard = message;
   }
+
 }
 
 function asError(value: unknown): Error | undefined {

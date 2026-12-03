@@ -20,7 +20,8 @@ const READY_TIMEOUT_MS = 20_000;
 const RECONNECT_WINDOW_MS = 5_000;
 const WATCH_INTERVAL_MS = 30_000;
 const EMPTY_CHANNEL_LEAVE_MS = 3 * 60 * 1000;
-const IDLE_LEAVE_MS = 5 * 60 * 1000;
+// Same wait as an empty channel: three minutes of silence after the queue ran out and the bot goes.
+const IDLE_LEAVE_MS = 3 * 60 * 1000;
 /** Network-type failures in a row before the player stops trying, so a dead network does not burn the whole queue. */
 const MAX_CONSECUTIVE_FAILURES = 3;
 
@@ -335,7 +336,7 @@ export class GuildPlayer extends EventEmitter {
     } else {
       this.emptySince = null;
     }
-    // Nothing playing: an empty queue, or stopped after three failures in a row. Either way 5 minutes is enough.
+    // Nothing playing: an empty queue, or stopped after three failures in a row. Either way 3 minutes is enough.
     if (!this.playing) {
       this.idleSince ??= now;
       // With /bebas on an idle player means autoplay found nothing; try again, but still leave after the same wait.

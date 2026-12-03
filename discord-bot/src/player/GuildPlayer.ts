@@ -34,7 +34,8 @@ export interface GuildPlayerDeps {
 
 /**
  * One guild's voice session: a VoiceConnection, one AudioPlayer, the queue, and at most one ffmpeg at a time.
- * Events: 'trackStart'(track), 'trackError'(track, message), 'idle'(), 'destroyed'(reason).
+ * Events: 'trackStart'(track, fresh), 'trackError'(track, message), 'idle'(), 'destroyed'(reason).
+ * `fresh`: someone started this song (a play from silence, /ganti), not the queue moving on by itself or a skip.
  */
 export class GuildPlayer extends EventEmitter {
   readonly guildId: string;
@@ -52,6 +53,9 @@ export class GuildPlayer extends EventEmitter {
   private playing: Track | null = null;
   private pipe: AudioPipe | null = null;
   private announced = false;
+  // Set by the paths where a person starts playback, cleared once a song actually starts: a fresh song that fails to
+  // load hands the flag to the one after it, so the channel still hears that someone pressed play.
+  private freshStart = false;
   private failures = 0;
   private bebasOn = false;
   private warmedFor: string | null = null;
@@ -90,7 +94,9 @@ export class GuildPlayer extends EventEmitter {
       if (newState.status === AudioPlayerStatus.Playing && !this.announced && this.playing) {
         this.announced = true;
         this.failures = 0;
-        this.emit('trackStart', this.playing);
+        const fresh = this.freshStart;
+        this.freshStart = false;
+        this.emit('trackStart', this.playing, fresh);
         this.afterTrackStart();
       }
       if (newState.status === AudioPlayerStatus.Idle && oldState.status !== AudioPlayerStatus.Idle) this.onTrackEnd();
@@ -145,7 +151,10 @@ export class GuildPlayer extends EventEmitter {
     if (opts.playNext) this.upcoming.unshift(...added);
     else this.upcoming.push(...added);
     for (const track of added) this.autoplay.noteHuman(track);
-    if (!this.playing) this.playNext();
+    if (!this.playing) {
+      this.freshStart = true;
+      this.playNext();
+    }
     else this.warmNext();
     return added.length;
   }
@@ -155,6 +164,7 @@ export class GuildPlayer extends EventEmitter {
     this.upcoming.unshift(track);
     if (this.upcoming.length > MAX_QUEUE_TRACKS) this.upcoming.length = MAX_QUEUE_TRACKS;
     this.autoplay.noteHuman(track);
+    this.freshStart = true;
     if (this.playing) this.skip();
     else this.playNext();
   }
@@ -308,7 +318,11 @@ export class GuildPlayer extends EventEmitter {
     const seen = new Set(this.upcoming.map((t) => t.videoId));
     const fresh = picks.filter((t) => !seen.has(t.videoId)).slice(0, Math.max(0, MAX_QUEUE_TRACKS - this.upcoming.length));
     this.upcoming.push(...fresh);
-    if (!this.playing) this.playNext();
+    if (!this.playing) {
+      // From silence (/bebas just switched on, or a retry while idle): that is a start, not the queue moving on.
+      this.freshStart = true;
+      this.playNext();
+    }
     else this.warmNext();
   }
 

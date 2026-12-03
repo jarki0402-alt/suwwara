@@ -25,6 +25,10 @@ Aplikasi sudah punya alur inti lengkap: cari lagu → putar → antrean/shuffle/
 - **Containerized**: `Dockerfile` (frontend, nginx:alpine, ~69MB) + `server/Dockerfile` (backend, node:22-alpine + python3/yt-dlp, ~299MB) + `docker-compose.yml`. Diverifikasi end-to-end (build, health check, search, resolve+stream audio asli lewat yt-dlp di dalam container, render UI lewat browser) — lihat entri di bawah.
 - **Tema terang/gelap manual**: bisa dipilih di Pengaturan (Sistem/Terang/Gelap), bukan cuma ikut `prefers-color-scheme` OS. Lihat `useThemeSync`, `theme.css`, `settingsStore.ts`.
 
+## Perubahan terbaru · 2026-12-03 (Bot Discord: satu notifikasi per putar, bukan per lagu)
+
+Sebelumnya setiap lagu yang mulai mengirim kartu "Sedang diputar" baru, jadi server dengan notifikasi "All messages" dapat notifikasi tiap ganti lagu. Sekarang kartu baru (pesan, ada notifikasi) hanya saat seseorang mulai memutar: lagu dari keadaan diam (`/mulai`, tempel di `#lagu`, `/bebas` dinyalakan saat diam) atau `/ganti`. Antrean jalan sendiri, Lewati, dan lagu pilihan `/bebas` mengedit kartu yang sudah ada (edit tidak memberi notifikasi). Kartu dikirim baru bila perintah terakhir datang dari channel lain atau kartu lama sudah dihapus. Lagu "segar" yang gagal dimuat mewariskan statusnya ke lagu berikutnya. Kode: `freshStart` di [GuildPlayer.ts](./discord-bot/src/player/GuildPlayer.ts), `postNowPlaying` di [bot.ts](./discord-bot/src/discord/bot.ts). Build + 93 test lulus; belum dicoba di Discord asli.
+
 ## Perubahan terbaru · 2026-12-03 (Rekap Suwwara)
 
 Rekap bulanan pribadi gaya story ([src/recap/](./src/recap/)), detail di PRD "Rencana detail: Rekap Suwwara".

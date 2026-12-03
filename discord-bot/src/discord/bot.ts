@@ -77,7 +77,7 @@ interface Responder {
 interface GuildUi {
   /** Text channel of the last command, where "Sedang diputar" cards go. */
   textChannelId: string | null;
-  /** The previous "Sedang diputar" card, so its buttons can be taken away when the next one is posted. */
+  /** The live "Sedang diputar" card: the queue moving on edits it in place, a new one replaces it when someone plays. */
   lastCard: Message | null;
 }
 
@@ -698,11 +698,11 @@ export class SuwwaraBot {
     if (this.wired.has(player)) return;
     this.wired.add(player);
     const guildId = player.guildId;
-    player.on('trackStart', (track: Track) => {
+    player.on('trackStart', (track: Track, fresh: boolean) => {
       this.recentPlays.push({ at: Date.now(), seconds: track.durationSec || 0 });
       if (this.recentPlays.length > MAX_RECENT_PLAYS) this.recentPlays.splice(0, this.recentPlays.length - MAX_RECENT_PLAYS);
       this.store.recordPlay(guildId, track.durationSec || 0);
-      void this.postNowPlaying(player);
+      void this.postNowPlaying(player, fresh);
     });
     player.on('trackError', (track: Track, message: string) => {
       void this.sendToGuild(guildId, text(`${safeLine(track.title, 150)} tidak bisa diputar, dilewati. ${safeLine(message, 300)}`));
@@ -727,9 +727,26 @@ export class SuwwaraBot {
     });
   }
 
-  private async postNowPlaying(player: GuildPlayer): Promise<void> {
+  /**
+   * A new card (a message, so the channel's members are notified) only when someone starts a song. The queue moving
+   * on, a skip, or /bebas picking the next song edits the card already there: an edit notifies nobody, so a long
+   * session is not a notification per song. A card in another channel than the last command's, or one deleted, is
+   * replaced by a new one, as the edit would land where nobody is looking.
+   */
+  private async postNowPlaying(player: GuildPlayer, fresh: boolean): Promise<void> {
     const ui = this.uiFor(player.guildId);
     const previous = ui.lastCard;
+    if (!fresh && previous && previous.channelId === ui.textChannelId) {
+      const edited = await previous.edit({ ...nowPlayingCard(player), allowedMentions: NO_PINGS }).then(
+        () => true,
+        () => false,
+      );
+      if (edited) {
+        // Stopped while the edit was on its way: the buttons the edit put back would control nothing.
+        if (this.players.get(player.guildId) !== player) void previous.edit({ components: [], allowedMentions: NO_PINGS }).catch(() => {});
+        return;
+      }
+    }
     ui.lastCard = null;
     // Old cards lose their buttons so the chat is not a wall of dead controls.
     void previous?.edit({ components: [], allowedMentions: NO_PINGS }).catch(() => {});

@@ -446,6 +446,12 @@ Pembuka (nama bulan besar) → total menit (angka menghitung naik) + jumlah puta
 
 **Tidak berubah:** satu slot resolve di backend (`PriorityLimiter(1)`), urutan klien, batas akun 200/jam, perilaku lagu biasa. Tidak ada dependency atau proses menetap baru.
 
+**Tambahan (disetujui 2026-12-20, setelah deploy): `web_music` istirahat saat linknya ditolak di tengah lagu.** Log VM: lagu yang ditolak `visionos` mendapat link `web_music` yang lolos cek 1MB, berbunyi beberapa detik, lalu 403; setiap pengulangan menyalakan Node lagi (`LztS3R1PZQA`: 6 kali dalam 2 menit, beban 5,5, lagu tetap tidak berbunyi). Perbaikan, hanya di `main.py`:
+- ytdlp-service mengingat link terakhir tiap video datang dari jalur mana (`_last_way`: akun, atau nama klien tanpa akun).
+- 403 pada link `web_music` (dengan atau tanpa akun) → `web_music` dan akun dijauhkan dari video itu 30 menit; resolve ulang langsung ke android/ios, atau gagal sekali dengan cepat lalu dilewati pemutar.
+- Dua video berbeda dalam 30 menit → `web_music` istirahat untuk semua lagu 30 menit. Setelah itu lagu berikutnya yang butuh `web_music` jadi ujinya; kalau ditolak lagi, langsung istirahat lagi.
+- Berlaku juga untuk warmer dan `/extras` podcast. Lagu yang lolos `visionos` tidak berubah.
+
 ## Sengaja tidak dikerjakan (dan alasannya)
 
 Dicatat supaya tidak dibahas ulang dari nol.

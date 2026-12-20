@@ -25,6 +25,14 @@ Aplikasi sudah punya alur inti lengkap: cari lagu → putar → antrean/shuffle/
 - **Containerized**: `Dockerfile` (frontend, nginx:alpine, ~69MB) + `server/Dockerfile` (backend, node:22-alpine + python3/yt-dlp, ~299MB) + `docker-compose.yml`. Diverifikasi end-to-end (build, health check, search, resolve+stream audio asli lewat yt-dlp di dalam container, render UI lewat browser) — lihat entri di bawah.
 - **Tema terang/gelap manual**: bisa dipilih di Pengaturan (Sistem/Terang/Gelap), bukan cuma ikut `prefers-color-scheme` OS. Lihat `useThemeSync`, `theme.css`, `settingsStore.ts`.
 
+## Perubahan terbaru · 2026-12-20 (lanjutan 2: CPU melonjak karena Node berulang untuk lagu yang tetap gagal)
+
+- **Gejala:** beban CPU di admin "Kritis" (load 5,5) berkali-kali; lagu tertentu berbunyi beberapa detik lalu mengulang, akhirnya "dibatasi YouTube".
+- **Penyebab (log VM):** lagu yang ditolak `visionos` ("not a bot") mendapat link `web_music` yang lolos cek 1MB tapi 403 beberapa detik kemudian. Server mengingat lagu itu sebagai "lagu `web_music`", jadi setiap pengulangan menyalakan Node (±300MB, CPU penuh) lagi: `LztS3R1PZQA` 6 kali dalam 2 menit. Aturan "kegagalan < 1 menit dihitung sekali" dari perbaikan sebelumnya membuat rem lebih lambat menahan lagu, jadi Node makin sering.
+- **Perbaikan ([main.py](./server/ytdlp-service/main.py)):** `_last_way` (pengganti `_last_via_account`) mencatat jalur link terakhir. 403 pada link `web_music` menjauhkan `web_music` dan akun dari video itu 30 menit (`note_web_music_403`); dua video berbeda dalam 30 menit mengistirahatkan `web_music` untuk semua 30 menit, lalu lagu berikutnya jadi ujinya. `attempts_to_try` dipakai `/resolve` dan `/extras`. Peta dibatasi 500.
+- **Dites di Docker lokal (OrbStack):** 11 skenario dengan yt-dlp palsu lolos (resolve ulang setelah 403 tidak lagi ke `web_music`; lagu lain tetap boleh; istirahat global; pulih otomatis dan langsung istirahat lagi kalau masih ditolak; 403 pada link `visionos` tetap ke akun seperti dulu; peta terbatas). Resolve asli `kJQP7kiw5Fk` dengan/tanpa `forbidden`: 200, itag 140, `visionos`, ±1,8 dtk. Test suite 308 lolos, `server` build lolos.
+- **Catatan VM:** cookies akun cadangan sudah dikeluarkan YouTube sejak 2026-12-20 06:06 UTC; sengaja belum diganti karena link akun (juga `web_music`) ditolak dengan cara yang sama.
+
 ## Perubahan terbaru · 2026-12-20 (lanjutan: rem terlalu cepat, banyak lagu "tidak boleh diputar")
 
 Setelah deploy pertama, lagu yang sebelumnya bisa diputar ditahan 10 menit. Dua penyebab:

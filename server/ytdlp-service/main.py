@@ -64,8 +64,8 @@ class ResolveRequest(BaseModel):
     kind: str = 'audio'  # 'audio' or 'video'
     # The server's own warming, nobody waiting on it: never uses the backup account (resolve_info).
     background: bool = False
-    # googlevideo answered 403 for this video's last link while streaming it (server/src/routes/audio.ts): the account
-    # goes first for it, see resolve_info.
+    # googlevideo answered 403 for this video's last link while streaming it (server/src/routes/audio.ts): the next link
+    # comes another way, see note_forbidden.
     forbidden: bool = False
 
 EXT_TO_MIME = {
@@ -428,31 +428,83 @@ def remember_account_first(video_id: str, why: str) -> None:
             _account_first_videos.pop(next(iter(_account_first_videos)))
     mark_state_dirty()
 
-# Which way each video's last link came from, so a 403 on it sends the next resolve the OTHER way (note_forbidden).
-# In memory only and bounded: it matters for the minutes between a link going out and it failing.
+# Which way each video's last link came from ('account', or the anonymous clients that gave it, e.g. 'web_music'), so a
+# 403 on it sends the next resolve another way (note_forbidden). In memory only and bounded: it matters for the
+# minutes between a link going out and it failing.
 MAX_LAST_WAY_VIDEOS = 500
-_last_via_account: dict[str, bool] = {}
+_last_way: dict[str, str] = {}
 
-def remember_last_way(video_id: str, via_account: bool) -> None:
+def remember_last_way(video_id: str, way: str) -> None:
     with _account_lock:
-        _last_via_account.pop(video_id, None)
-        _last_via_account[video_id] = via_account
-        while len(_last_via_account) > MAX_LAST_WAY_VIDEOS:
-            _last_via_account.pop(next(iter(_last_via_account)))
+        _last_way.pop(video_id, None)
+        _last_way[video_id] = way
+        while len(_last_way) > MAX_LAST_WAY_VIDEOS:
+            _last_way.pop(next(iter(_last_way)))
+
+# web_music links YouTube refuses while they stream (2026-12-20, on the VM): they resolve, pass the 1MB probe, play a
+# few seconds, then answer 403. Every retry was one more Node solve (~300MB, full CPU for 10+ s): LztS3R1PZQA got six
+# in two minutes, load 5.5 on the 1GB VM, every other listener and the Discord bot stuttering, and the song never
+# played. So a 403 on a web_music link (ResolveRequest.forbidden) keeps web_music, anonymous and the account alike
+# (ACCOUNT_CLIENTS is web_music too), away from that video for WEB_MUSIC_REST_S. Two different videos in that time
+# mean YouTube is not taking its tokens from this IP at all: web_music rests for everyone. No probe of our own: when the
+# rest ends, the next song that needs it is the test, and if that one is refused too, it rests again at once. A song
+# only web_music could carry then fails once and fast (the player skips it) instead of looping.
+WEB_MUSIC_REST_S = 30 * 60
+WEB_MUSIC_403_VIDEOS_TO_REST = 2
+MAX_WEB_MUSIC_REFUSED = 500
+_web_music_refused: dict[str, float] = {}
+_web_music_rest_until = 0.0
+
+def web_music_usable(video_id: str) -> bool:
+    now = time.time()
+    with _account_lock:
+        if now < _web_music_rest_until:
+            return False
+        until = _web_music_refused.get(video_id)
+        if until is not None and until <= now:
+            _web_music_refused.pop(video_id, None)
+            return True
+        return until is None
+
+def note_web_music_403(video_id: str, kind: str) -> None:
+    global _web_music_rest_until
+    now = time.time()
+    with _account_lock:
+        for vid in [v for v, until in _web_music_refused.items() if until <= now]:
+            _web_music_refused.pop(vid, None)
+        _web_music_refused.pop(video_id, None)
+        _web_music_refused[video_id] = now + WEB_MUSIC_REST_S
+        while len(_web_music_refused) > MAX_WEB_MUSIC_REFUSED:
+            _web_music_refused.pop(next(iter(_web_music_refused)))
+        just_rested = 0 < _web_music_rest_until <= now < _web_music_rest_until + WEB_MUSIC_REST_S
+        rest = now >= _web_music_rest_until and (just_rested or len(_web_music_refused) >= WEB_MUSIC_403_VIDEOS_TO_REST)
+        if rest:
+            _web_music_rest_until = now + WEB_MUSIC_REST_S
+    if rest:
+        logger.warning(f"{video_id} ({kind}): its web_music link streamed 403 too; YouTube is not taking web_music's tokens from this IP, web_music (and the backup account) rests for {WEB_MUSIC_REST_S}s")
+    else:
+        logger.warning(f"{video_id} ({kind}): its web_music link streamed 403, web_music is kept away from it for {WEB_MUSIC_REST_S}s")
+
+def attempts_to_try(video_id: str):
+    """attempts_for, minus what this VM cannot afford right now (enough_memory_for) and web_music while it is kept away
+    (note_web_music_403). Never empty: android/ios, the last attempt, needs neither Node nor web_music."""
+    return [attempt for attempt in attempts_for(video_id) if enough_memory_for(CLIENT_ATTEMPTS[attempt])
+            and not (JS_CLIENTS.intersection(CLIENT_ATTEMPTS[attempt]) and not web_music_usable(video_id))]
 
 def note_forbidden(video_id: str, kind: str) -> bool:
-    """The video's last link streamed 403. True when the next resolve should skip the account: that link came from the
-    account. Going to the account after every 403 (the first version, 2026-12-20) turned songs the anonymous way would
-    have carried into holds, because the account's own links were the ones YouTube refused to stream. So: an anonymous
-    link failed -> the account goes first; an account link failed -> anonymous first (the account stays the fallback
-    when anonymous is refused)."""
+    """The video's last link streamed 403. True when the next resolve should skip the account. Going to the account
+    after every 403 (the first version, 2026-12-20) turned songs the anonymous way would have carried into holds,
+    because the account's own links were the ones YouTube refused to stream. So: a web_music link failed, the
+    account's or an anonymous one -> web_music (and with it the account) is kept away from the video
+    (note_web_music_403); another anonymous link failed -> the account goes first."""
     with _account_lock:
-        last_via_account = _last_via_account.get(video_id, False)
-        if last_via_account:
+        last_way = _last_way.get(video_id, '')
+        if last_way == 'account':
             _account_first_videos.pop(video_id, None)
-    if last_via_account:
-        mark_state_dirty()
-        logger.warning(f"{video_id} ({kind}): its last link came from the backup account and streamed 403, trying without the account first")
+    if last_way == 'account' or JS_CLIENTS.intersection(last_way.split('+')):
+        if last_way == 'account':
+            mark_state_dirty()
+        note_web_music_403(video_id, kind)
         return True
     logger.warning(f"{video_id} ({kind}): its last link was refused while streaming (403), the backup account goes first for it")
     remember_account_first(video_id, 'forbidden')
@@ -538,13 +590,14 @@ def extract_with_account(video_id: str, fmt: str, cookiefile: str):
     return info
 
 def resolve_info(video_id: str, fmt: str, kind: str, background: bool = False, forbidden: bool = False):
-    """(info, via_account). Raises Refused when YouTube said no in a way the backend should remember.
+    """(info, via_account, way). Raises Refused when YouTube said no in a way the backend should remember.
 
     background: the server's own warming (resolveWarmer.ts), which nobody is waiting on: never spends the account.
     forbidden: the last link streamed 403, so this resolve goes the other way from the one that link came from
     (note_forbidden). Before, a 403 only ever got another link the same way (2026-12-20, 5pJYJwfTkQ8 looping all night)."""
     skip_account_first = forbidden and not background and note_forbidden(video_id, kind)
-    cookiefile = None if background else account_cookiefile()
+    # The account's only client is web_music: while web_music is kept away (note_web_music_403), so is the account.
+    cookiefile = None if background or not web_music_usable(video_id) else account_cookiefile()
     if cookiefile:
         now = time.time()
         video_first = video_goes_to_account_first(video_id)
@@ -556,7 +609,7 @@ def resolve_info(video_id: str, fmt: str, kind: str, background: bool = False, f
                 _account['last_probe_at'] = now
         elif (video_first or everyone_first) and not skip_account_first:
             try:
-                return extract_with_account(video_id, fmt, cookiefile), True
+                return extract_with_account(video_id, fmt, cookiefile), True, 'account'
             except Exception as e:
                 if refusal_kind(str(e)) in ('gone', 'maybe-gone'):
                     raise Refused('gone', e)
@@ -564,15 +617,14 @@ def resolve_info(video_id: str, fmt: str, kind: str, background: bool = False, f
                 cookiefile = None
 
     refused = None
-    order = attempts_for(video_id)
-    order = [attempt for attempt in order if enough_memory_for(CLIENT_ATTEMPTS[attempt])]
+    order = attempts_to_try(video_id)
     for position, attempt in enumerate(order):
         clients = CLIENT_ATTEMPTS[attempt]
         try:
             info = extract(video_id, fmt, clients)
             remember_client(video_id, attempt)
             note_anonymous_ok()
-            return info, False
+            return info, False, '+'.join(clients)
         except Exception as e:
             why = refusal_kind(str(e))
             if why == 'gone':
@@ -597,7 +649,7 @@ def resolve_info(video_id: str, fmt: str, kind: str, background: bool = False, f
     if cookiefile and why != 'gone':
         logger.warning(f"{video_id} ({kind}): refused without an account ({why}), trying the backup account")
         try:
-            return extract_with_account(video_id, fmt, cookiefile), True
+            return extract_with_account(video_id, fmt, cookiefile), True, 'account'
         except Exception as e:
             if refusal_kind(str(e)) in ('gone', 'maybe-gone'):
                 raise Refused('gone', e)
@@ -653,9 +705,9 @@ def resolve_one(req: ResolveRequest):
     with _state_lock:
         _inflight[token] = time.time() + HUNG_AFTER_S
     try:
-        info, via_account = resolve_info(req.video_id, fmt, req.kind, req.background, req.forbidden)
-        if not req.background:
-            remember_last_way(req.video_id, via_account)
+        info, via_account, way = resolve_info(req.video_id, fmt, req.kind, req.background, req.forbidden)
+        # The warmer's links too: they are cached and handed to listeners like any other (resolveWarmer.ts).
+        remember_last_way(req.video_id, way)
 
         with _state_lock:
             _infra_failures = 0
@@ -852,7 +904,7 @@ def episode_extras(req: ExtrasRequest):
         _inflight[token] = time.time() + HUNG_AFTER_S
     try:
         info = None
-        order = [attempt for attempt in attempts_for(req.video_id) if enough_memory_for(CLIENT_ATTEMPTS[attempt])]
+        order = attempts_to_try(req.video_id)
         for position, attempt in enumerate(order):
             try:
                 info = extract(req.video_id, format_selector('low', 'audio'), CLIENT_ATTEMPTS[attempt])

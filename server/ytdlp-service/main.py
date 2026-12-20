@@ -3,6 +3,8 @@ from pydantic import BaseModel
 import yt_dlp
 import json
 import logging
+import urllib.error
+import urllib.parse
 import urllib.request
 import os
 import shutil
@@ -241,7 +243,44 @@ def extract(video_id: str, fmt: str, clients, cookiefile=None, ydl_logger=None):
             set_deadline(HUNG_AFTER_S)
     if not info or not info.get('url'):
         raise Exception("No stream URL found in extracted info")
+    if not set(clients or []) <= POT_FREE_CLIENTS and not streams_past_first_mb(info):
+        raise LinkRefused(f"{clients}: link refused (403) past its first MB, YouTube did not take its PO token")
     return info
+
+
+class LinkRefused(Exception):
+    pass
+
+# A link from a client that needs a GVS PO token (web_music, android/ios) can resolve fine, play its first ~1MB, and
+# then answer 403 to everything after: YouTube did not accept the token (yt-dlp's PO Token Guide, "403 midway").
+# 2026-12-20, measured on the VM: every web_music link, with and without the backup account, 206 at byte 0 and 403 at
+# 1MB, 2MB, 4.7MB; visionos links (no token) streamed whole. Handed out, such a link plays ~30 s and dies, the backend
+# re-resolves into another one like it, and the song loops. One 1KB request past the first MB (~0.1-0.3 s, only on the
+# token clients) catches it here, so the next client gets its turn while the listener is still waiting for the start.
+STREAM_PROBE_AT = 1_048_576
+STREAM_PROBE_TIMEOUT_S = 6
+
+def streams_past_first_mb(info) -> bool:
+    url = info['url']
+    size = info.get('filesize') or info.get('filesize_approx')
+    if not size:
+        try:
+            size = int(urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get('clen', ['0'])[0])
+        except ValueError:
+            size = 0
+    if size and size <= STREAM_PROBE_AT + 1024:
+        return True  # the whole file fits in the part that always streams
+    headers = dict(info.get('http_headers') or {})
+    headers['Range'] = f'bytes={STREAM_PROBE_AT}-{STREAM_PROBE_AT + 1023}'
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=STREAM_PROBE_TIMEOUT_S) as response:
+            response.read()
+        return True
+    except urllib.error.HTTPError as e:
+        return e.code != 403
+    except Exception:
+        # A network blip says nothing about the token: keep the link rather than throw away one that may well play.
+        return True
 
 
 # ---- Why YouTube said no, and the backup account ----------------------------------------------------------------

@@ -29,6 +29,7 @@ Aplikasi sudah punya alur inti lengkap: cari lagu → putar → antrean/shuffle/
 
 Setelah deploy pertama, lagu yang sebelumnya bisa diputar ditahan 10 menit. Dua penyebab:
 - **Satu kali putar dihitung beberapa kali.** Saat link mati, beberapa potongan yang sedang diambil bersamaan masing-masing "menyerah" dan masing-masing dihitung, jadi satu putaran gagal langsung menahan lagu (log: tiga "giving up" di detik yang sama). Sekarang kegagalan yang berjarak kurang dari 1 menit dihitung satu (`STRIKE_MIN_GAP_MS`, [refusals.ts](./server/src/youtube/refusals.ts)).
+- **Akar 403-nya ketemu (probe di VM):** semua link `web_music` (dengan maupun tanpa akun) memutar ±1MB pertama lalu 403, tanda YouTube tidak menerima token PO-nya; link `visionos` (tanpa token) utuh. bgutil 2.0.2 sudah versi terbaru, jadi tidak bisa diperbaiki dengan update. Sekarang ytdlp-service mengetes 1KB di byte ke-1MB untuk setiap link dari klien bertoken sebelum menyerahkannya (`streams_past_first_mb`); yang ditolak dianggap gagal dan klien berikutnya dicoba, jadi link yang pasti putus di detik ±30 tidak pernah sampai ke pemutar.
 - **Setiap 403 selalu dilempar ke akun cadangan**, padahal yang ditolak justru link dari akun. Sekarang ytdlp-service mengingat link terakhir tiap video datang dari mana (`_last_via_account`, maks. 500, di memori): link tanpa akun kena 403 → akun dulu; link dari akun kena 403 → tanpa akun dulu, akun tetap jadi cadangan kalau ditolak.
 
 ## Perubahan terbaru · 2026-12-20 (Resolve tahan banting: lagu yang berputar ulang, pemadaman 17 jam)

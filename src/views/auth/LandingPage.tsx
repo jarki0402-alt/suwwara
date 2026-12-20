@@ -1,15 +1,85 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import { signIn, useAuthStore } from '../../auth/authStore';
-import { Icon, type IconName } from '../../components/Icon/Icon';
-import { msg, useT } from '../../i18n/i18n';
+import { useT } from '../../i18n/i18n';
 import { useBubbleRipple } from '../../hooks/useBubbleRipple';
 import styles from './AuthScreens.module.css';
 
-const FEATURES: { icon: IconName; title: string; sub: string }[] = [
-  { icon: 'users', title: msg('Dengerin bareng'), sub: msg('Satu antrean buat semua orang, dan siapa saja bisa ikut kontrol, langsung kerasa real-time.') },
-  { icon: 'devices', title: msg('Kendalikan perangkat lain'), sub: msg('Lagi asyik di HP, mau lanjut di laptop? Tinggal pindahkan, tanpa scan apa pun.') },
-  { icon: 'refresh', title: msg('Sama di mana saja'), sub: msg('Playlist, riwayat dengerin, sampai rekomendasi, semuanya ikut ke perangkat mana pun kamu buka.') },
+/**
+ * The lights behind the sign-in page: five of the recap's hand-tuned card palettes (recapTheme.ts), the orange ones left
+ * out so the page is not one more shade of the brand colour. a/b/c colour the three moving circles; a and ink also colour
+ * the headline's highlight and the button. The button is a → ink with dark text, which keeps every palette at 4.5:1 or
+ * better (a → b with dark text was 3.7:1 on the cyan one).
+ */
+const PALETTES = [
+  { a: '#8a5cff', b: '#ff6ad5', c: 'rgba(45, 226, 230, 0.4)', ink: '#ff9ee5' },
+  { a: '#2de2e6', b: '#3d5afe', c: 'rgba(198, 255, 74, 0.55)', ink: '#c6ff4a' },
+  { a: '#1ed98b', b: '#0b8f6a', c: 'rgba(184, 255, 92, 0.5)', ink: '#b8ff5c' },
+  { a: '#ff4fa3', b: '#ffd84f', c: 'rgba(138, 92, 255, 0.5)', ink: '#ffd84f' },
+  { a: '#4f7cff', b: '#b14fff', c: 'rgba(45, 226, 230, 0.35)', ink: '#8fb0ff' },
 ];
+const SCENE_MS = 8_000;
+const FADE_MS = 3_000;
+
+function sceneStyle(index: number): CSSProperties {
+  const palette = PALETTES[index];
+  return { '--a': palette.a, '--b': palette.b, '--c': palette.c } as CSSProperties;
+}
+
+/**
+ * A phone that would struggle: 2GB of RAM or less (Chrome only says), or two cores. It keeps the moving lights but one
+ * palette and no grain: the second set of lights and the full-screen grain are the parts that cost GPU fill on old
+ * hardware.
+ */
+function isLowEnd(): boolean {
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  return (nav.deviceMemory ?? 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 2;
+}
+
+/**
+ * Which palette is on, crossfading to the next every SCENE_MS. Only one set of lights exists most of the time: the next
+ * set is mounted at opacity 0 just before a turn (its one repaint happens while invisible), fades in over the old one,
+ * and the old one is removed when the fade is done. So frame by frame only opacity and transform change, both left to
+ * the GPU, and the GPU holds three moving layers instead of six. Changing the lights' colours in place would repaint
+ * the whole screen every frame of the fade, which is what makes such pages stutter on phones. Still for "reduce
+ * motion", one palette on a weak phone, and no turns while the tab is hidden.
+ */
+function useScenes() {
+  const [lowEnd] = useState(isLowEnd);
+  const [state, setState] = useState(() => ({
+    shown: Math.floor(Math.random() * PALETTES.length),
+    incoming: null as number | null,
+    fadingIn: false,
+  }));
+  useEffect(() => {
+    if (lowEnd || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let timer = 0;
+    const turn = () => {
+      timer = window.setTimeout(() => {
+        if (document.hidden) return turn();
+        setState((current) => ({ ...current, incoming: (current.shown + 1) % PALETTES.length, fadingIn: false }));
+        // A beat for the new lights to be drawn at opacity 0 before they fade in.
+        timer = window.setTimeout(() => {
+          setState((current) => ({ ...current, fadingIn: true }));
+          timer = window.setTimeout(() => {
+            setState((current) => ({ shown: current.incoming ?? current.shown, incoming: null, fadingIn: false }));
+            turn();
+          }, FADE_MS + 200);
+        }, 80);
+      }, SCENE_MS);
+    };
+    turn();
+    return () => window.clearTimeout(timer);
+  }, [lowEnd]);
+  const scenes =
+    state.incoming === null
+      ? [{ palette: state.shown, on: true }]
+      : [
+          { palette: state.shown, on: !state.fadingIn },
+          { palette: state.incoming, on: state.fadingIn },
+        ];
+  const current = state.fadingIn && state.incoming !== null ? state.incoming : state.shown;
+  return { scenes, current: PALETTES[current], lowEnd };
+}
 
 /** What a signed-out visitor sees: the app in three lines, and the sign-in form. There is no sign-up — accounts are made by the admin. */
 export function LandingPage() {
@@ -21,6 +91,7 @@ export function LandingPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submitRipple = useBubbleRipple<HTMLButtonElement>();
+  const { scenes, current, lowEnd } = useScenes();
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -36,13 +107,23 @@ export function LandingPage() {
   };
 
   return (
-    <div className={styles.page}>
+    <div
+      className={`${styles.page} ${styles.landing}`}
+      style={{ '--landing-a': current.a, '--landing-ink': current.ink } as CSSProperties}
+    >
+      <div className={styles.lights} data-lite={lowEnd || undefined} aria-hidden="true">
+        {scenes.map((scene) => (
+          <div key={scene.palette} className={styles.scene} style={sceneStyle(scene.palette)} data-on={scene.on || undefined}>
+            <span className={`${styles.light} ${styles.lightA}`} />
+            <span className={`${styles.light} ${styles.lightB}`} />
+            <span className={`${styles.light} ${styles.lightC}`} />
+          </div>
+        ))}
+      </div>
       <div className={styles.layout}>
         <section className={styles.hero}>
           <span className={styles.brand}>
-            <span className={styles.brandMark}>
-              <Icon name="pulse" size={16} />
-            </span>
+            <img className={styles.brandMark} src="/icons/icon-192.png" alt="" width={28} height={28} />
             Suwwara
           </span>
           {/* One sentence for the translator, with the highlighted words in [brackets], since word order differs per language. */}
@@ -110,19 +191,6 @@ export function LandingPage() {
         {/* After the form on a phone, so signing in never needs a scroll; beside the headline on desktop. */}
         <section className={styles.extras}>
           <p className={styles.lead}>{t('Bebas iklan, dengerin bareng orang-orang terdekat, dan lanjut persis dari titik terakhir, di HP, laptop, atau di mana saja.')}</p>
-          <ul className={styles.features}>
-            {FEATURES.map((feature) => (
-              <li key={feature.title} className={styles.feature}>
-                <span className={styles.featureIcon}>
-                  <Icon name={feature.icon} size={18} />
-                </span>
-                <span className={styles.featureText}>
-                  <span className={styles.featureTitle}>{t(feature.title)}</span>
-                  <span className={styles.featureSub}>{t(feature.sub)}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
         </section>
       </div>
     </div>

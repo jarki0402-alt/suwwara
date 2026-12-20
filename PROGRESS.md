@@ -25,6 +25,13 @@ Aplikasi sudah punya alur inti lengkap: cari lagu → putar → antrean/shuffle/
 - **Containerized**: `Dockerfile` (frontend, nginx:alpine, ~69MB) + `server/Dockerfile` (backend, node:22-alpine + python3/yt-dlp, ~299MB) + `docker-compose.yml`. Diverifikasi end-to-end (build, health check, search, resolve+stream audio asli lewat yt-dlp di dalam container, render UI lewat browser) — lihat entri di bawah.
 - **Tema terang/gelap manual**: bisa dipilih di Pengaturan (Sistem/Terang/Gelap), bukan cuma ikut `prefers-color-scheme` OS. Lihat `useThemeSync`, `theme.css`, `settingsStore.ts`.
 
+## Perubahan terbaru · 2026-12-20 (Halaman login berwarna dan bergerak)
+
+- Halaman masuk sekarang punya latar seperti Rekap: tiga bola cahaya yang terus bergerak (mengorbit dan melintas), palet Rekap tanpa oranye yang berganti tiap 8 dtk, judul "ke mana pun" dan tombol Masuk ikut berganti warna. Selalu gelap; logo tetap oranye. Lihat [LandingPage.tsx](./src/views/auth/LandingPage.tsx) (`PALETTES`, `useScenes`) dan `.landing` di [AuthScreens.module.css](./src/views/auth/AuthScreens.module.css).
+- Hanya `transform`/`opacity` (GPU), tanpa blur; kartu login dan kartu fitur jadi panel solid, bukan kaca buram, karena blur di atas latar bergerak dihitung ulang tiap frame (berat di iPhone). Dites Playwright: Chromium 60 fps bergerak vs 61 fps diam, WebKit (profil iPhone 13) 31 = 31 fps (headless WebKit terkunci ±30). Diam untuk "kurangi gerakan".
+- Gradasi tanpa garis-garis (*banding*): pudarnya mengikuti kurva ease-out (beberapa titik `color-mix`), bukan garis lurus ke transparan, plus lapisan bintik halus yang diam (SVG `feTurbulence`, 5%) sebagai *dither*. Diukur dengan GPU asli (Chromium + Metal, Apple M1, resolusi 2x): 60 fps bergerak = 60 fps diam. Tanpa GPU (headless) angkanya turun dan naik-turun antar putaran, tapi bintik tidak membuat beda yang konsisten.
+- Revisi setelah dilihat: logo memakai ikon aplikasi (ungu), tiga kartu fitur dihapus (beserta terjemahannya), kartu login "ala kaca" ala chip layar penuh (putih tembus, garis tepi tipis, kilau atas) tanpa blur sungguhan. Set bola kedua hanya dipasang selama pergantian warna (3 dtk), jadi biasanya hanya 3 lapisan bergerak; HP lemah (RAM ≤ 2GB atau ≤ 2 inti) dapat mode ringan: bola tetap bergerak, satu palet, tanpa bintik. Diukur (Chromium + GPU Metal, HP 390×844 @3x, CPU diperlambat 6x lewat DevTools): 20 dtk tanpa satu pun frame > 34 ms, di mode normal (termasuk 2 pergantian warna) maupun mode ringan.
+
 ## Perubahan terbaru · 2026-12-20 (lanjutan 2: CPU melonjak karena Node berulang untuk lagu yang tetap gagal)
 
 - **Gejala:** beban CPU di admin "Kritis" (load 5,5) berkali-kali; lagu tertentu berbunyi beberapa detik lalu mengulang, akhirnya "dibatasi YouTube".

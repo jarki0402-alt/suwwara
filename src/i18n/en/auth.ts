@@ -3,12 +3,6 @@ import type { Dictionary } from '../i18n';
 /** English for the auth area. Key = the Indonesian text exactly as written in the code. */
 export const auth: Dictionary = {
   // LandingPage
-  'Dengerin bareng': 'Listen together',
-  'Satu antrean buat semua orang, dan siapa saja bisa ikut kontrol, langsung kerasa real-time.': 'One queue for everyone, and anyone can take control, felt instantly in real time.',
-  'Kendalikan perangkat lain': 'Control other devices',
-  'Lagi asyik di HP, mau lanjut di laptop? Tinggal pindahkan, tanpa scan apa pun.': 'Listening on your phone and want to continue on your laptop? Just switch over, nothing to scan.',
-  'Sama di mana saja': 'The same everywhere',
-  'Playlist, riwayat dengerin, sampai rekomendasi, semuanya ikut ke perangkat mana pun kamu buka.': 'Playlists, listening history, even recommendations follow you to any device you open.',
   'Musikmu, [ke mana pun] kamu pergi.': 'Your music, [wherever] you go.',
   Masuk: 'Sign in',
   'Sudah dibuatkan akun? Masuk di sini.': 'Got an account? Sign in here.',

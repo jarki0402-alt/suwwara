@@ -453,6 +453,14 @@ Pembuka (nama bulan besar) → total menit (angka menghitung naik) + jumlah puta
 - Berlaku juga untuk warmer dan `/extras` podcast. Lagu yang lolos `visionos` tidak berubah.
 - `visionos` selalu dicoba pertama, juga untuk video yang pernah ditolaknya: penolakan "not a bot" hanya beberapa jam, dan ingatan klien per video (disimpan ke file) dulu membuat video itu tidak pernah kembali ke `visionos`.
 
+## Halaman login berwarna dan bergerak seperti Rekap (disetujui 2026-12-20)
+
+- Latar halaman masuk: tiga bola cahaya besar yang bergerak terus (dua mengorbit sudutnya berlawanan arah, satu melintas di tengah), memakai lima palet Rekap tanpa oranye. Palet berganti setiap 8 dtk dengan memudar 3 dtk; judul "ke mana pun" dan tombol Masuk ikut warnanya.
+- Ringan di HP: gradasi radial yang hanya digeser (`transform`) dan dua set bola yang bergantian memudar (`opacity`), keduanya dikerjakan GPU; tanpa `filter: blur` dan tanpa kaca buram (`backdrop-filter`) di atas bola yang bergerak. Diam untuk "kurangi gerakan", tidak berganti palet saat tab tersembunyi.
+- Selalu gelap seperti Rekap, apa pun tema aplikasinya. Logo tetap oranye. Tombol: gradasi warna utama → warna terang dengan teks gelap, kontras minimal 4,5:1 di kelima palet.
+- Hanya `LandingPage.tsx` + `AuthScreens.module.css` (kelas `.landing`); layar ganti sandi tidak berubah. Server tidak terpengaruh.
+- Revisi 2026-12-20: logo = ikon aplikasi (ungu); tiga kartu fitur dihapus; kartu login "ala kaca" tanpa blur; set bola kedua hanya ada saat pergantian warna; mode ringan untuk HP lemah (satu palet, tanpa bintik).
+
 ## Sengaja tidak dikerjakan (dan alasannya)
 
 Dicatat supaya tidak dibahas ulang dari nol.

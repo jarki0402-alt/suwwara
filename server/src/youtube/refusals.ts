@@ -117,8 +117,13 @@ export function parseRefusal(body: string): { reason: RefusalReason; message: st
 // window. Counted per video, capped like the refusals: the ids come from listeners' taps.
 const STRIKES_TO_BRAKE = 2;
 const STRIKE_WINDOW_MS = 15 * 60 * 1000;
+// One play sends several chunk fetches at once (read-ahead, the phone's own Range requests), and when its link dies
+// each of them gives up on its own. The first version counted every one of those, so a single failed play put the song
+// on hold at once (2026-12-20: three "giving up"s in the same second, then 10 minutes of "not allowed", on songs a
+// second try would have played). Bad endings closer together than this are the same attempt and count once.
+const STRIKE_MIN_GAP_MS = 60 * 1000;
 const MAX_STRIKE_ENTRIES = 200;
-const strikes = new Map<string, { count: number; first: number }>();
+const strikes = new Map<string, { count: number; first: number; last: number }>();
 
 /**
  * One more time a song ended badly in a way retrying will not fix soon (see 'stuck' above). True when this was the
@@ -128,7 +133,8 @@ const strikes = new Map<string, { count: number; first: number }>();
 export function noteStuck(videoId: string, why: string, now = Date.now()): boolean {
   const entry = strikes.get(videoId);
   const fresh = !entry || now - entry.first > STRIKE_WINDOW_MS;
-  const next = fresh ? { count: 1, first: now } : { count: entry.count + 1, first: entry.first };
+  if (!fresh && now - entry.last < STRIKE_MIN_GAP_MS) return false;
+  const next = fresh ? { count: 1, first: now, last: now } : { count: entry.count + 1, first: entry.first, last: now };
   strikes.delete(videoId);
   if (next.count >= STRIKES_TO_BRAKE) {
     rememberRefusal(videoId, 'stuck', now);

@@ -25,6 +25,12 @@ Aplikasi sudah punya alur inti lengkap: cari lagu → putar → antrean/shuffle/
 - **Containerized**: `Dockerfile` (frontend, nginx:alpine, ~69MB) + `server/Dockerfile` (backend, node:22-alpine + python3/yt-dlp, ~299MB) + `docker-compose.yml`. Diverifikasi end-to-end (build, health check, search, resolve+stream audio asli lewat yt-dlp di dalam container, render UI lewat browser) — lihat entri di bawah.
 - **Tema terang/gelap manual**: bisa dipilih di Pengaturan (Sistem/Terang/Gelap), bukan cuma ikut `prefers-color-scheme` OS. Lihat `useThemeSync`, `theme.css`, `settingsStore.ts`.
 
+## Perubahan terbaru · 2026-12-20 (lanjutan: rem terlalu cepat, banyak lagu "tidak boleh diputar")
+
+Setelah deploy pertama, lagu yang sebelumnya bisa diputar ditahan 10 menit. Dua penyebab:
+- **Satu kali putar dihitung beberapa kali.** Saat link mati, beberapa potongan yang sedang diambil bersamaan masing-masing "menyerah" dan masing-masing dihitung, jadi satu putaran gagal langsung menahan lagu (log: tiga "giving up" di detik yang sama). Sekarang kegagalan yang berjarak kurang dari 1 menit dihitung satu (`STRIKE_MIN_GAP_MS`, [refusals.ts](./server/src/youtube/refusals.ts)).
+- **Setiap 403 selalu dilempar ke akun cadangan**, padahal yang ditolak justru link dari akun. Sekarang ytdlp-service mengingat link terakhir tiap video datang dari mana (`_last_via_account`, maks. 500, di memori): link tanpa akun kena 403 → akun dulu; link dari akun kena 403 → tanpa akun dulu, akun tetap jadi cadangan kalau ditolak.
+
 ## Perubahan terbaru · 2026-12-20 (Resolve tahan banting: lagu yang berputar ulang, pemadaman 17 jam)
 
 Kejadian 2026-12-19/20: `ytdlp-service` mati ±17 jam (pengamannya keluar, Docker gagal menyalakannya lagi: `AlreadyExists`), lalu beberapa lagu (`5pJYJwfTkQ8`, "vampire") berputar ulang terus dengan CPU penuh. Rantainya: IP VM dicurigai → lagu lewat `web_music` (Node ±300MB) → backend menyerah di 15 detik → percobaan ulang menyalakan Node kedua → lewat 45 detik, service dibunuh, ingatannya hilang, ulang dari awal. Terpisah: link tanpa akun yang lolos resolve tapi ditolak 403 saat streaming di-resolve ulang ke jalur yang sama, akun tidak pernah dicoba. Rencana lengkap di [PRD.md](./PRD.md) "Resolve tahan banting".

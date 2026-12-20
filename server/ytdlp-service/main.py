@@ -389,6 +389,36 @@ def remember_account_first(video_id: str, why: str) -> None:
             _account_first_videos.pop(next(iter(_account_first_videos)))
     mark_state_dirty()
 
+# Which way each video's last link came from, so a 403 on it sends the next resolve the OTHER way (note_forbidden).
+# In memory only and bounded: it matters for the minutes between a link going out and it failing.
+MAX_LAST_WAY_VIDEOS = 500
+_last_via_account: dict[str, bool] = {}
+
+def remember_last_way(video_id: str, via_account: bool) -> None:
+    with _account_lock:
+        _last_via_account.pop(video_id, None)
+        _last_via_account[video_id] = via_account
+        while len(_last_via_account) > MAX_LAST_WAY_VIDEOS:
+            _last_via_account.pop(next(iter(_last_via_account)))
+
+def note_forbidden(video_id: str, kind: str) -> bool:
+    """The video's last link streamed 403. True when the next resolve should skip the account: that link came from the
+    account. Going to the account after every 403 (the first version, 2026-12-20) turned songs the anonymous way would
+    have carried into holds, because the account's own links were the ones YouTube refused to stream. So: an anonymous
+    link failed -> the account goes first; an account link failed -> anonymous first (the account stays the fallback
+    when anonymous is refused)."""
+    with _account_lock:
+        last_via_account = _last_via_account.get(video_id, False)
+        if last_via_account:
+            _account_first_videos.pop(video_id, None)
+    if last_via_account:
+        mark_state_dirty()
+        logger.warning(f"{video_id} ({kind}): its last link came from the backup account and streamed 403, trying without the account first")
+        return True
+    logger.warning(f"{video_id} ({kind}): its last link was refused while streaming (403), the backup account goes first for it")
+    remember_account_first(video_id, 'forbidden')
+    return False
+
 def video_goes_to_account_first(video_id: str) -> bool:
     with _account_lock:
         until = _account_first_videos.get(video_id)
@@ -472,12 +502,9 @@ def resolve_info(video_id: str, fmt: str, kind: str, background: bool = False, f
     """(info, via_account). Raises Refused when YouTube said no in a way the backend should remember.
 
     background: the server's own warming (resolveWarmer.ts), which nobody is waiting on: never spends the account.
-    forbidden: the last link streamed 403. That video goes to the account first from now on: resolving it anonymously
-    again only got another link YouTube refused to stream (2026-12-20, 5pJYJwfTkQ8 looping all night), and nothing on
-    that path ever reached the account, since the anonymous resolve itself "worked"."""
-    if forbidden and not background:
-        logger.warning(f"{video_id} ({kind}): its last link was refused while streaming (403), the backup account goes first for it")
-        remember_account_first(video_id, 'forbidden')
+    forbidden: the last link streamed 403, so this resolve goes the other way from the one that link came from
+    (note_forbidden). Before, a 403 only ever got another link the same way (2026-12-20, 5pJYJwfTkQ8 looping all night)."""
+    skip_account_first = forbidden and not background and note_forbidden(video_id, kind)
     cookiefile = None if background else account_cookiefile()
     if cookiefile:
         now = time.time()
@@ -488,7 +515,7 @@ def resolve_info(video_id: str, fmt: str, kind: str, background: bool = False, f
             # costs one client's "no" (~1-3 s): the loop below stops at the first refusal when the account is there.
             with _account_lock:
                 _account['last_probe_at'] = now
-        elif video_first or everyone_first:
+        elif (video_first or everyone_first) and not skip_account_first:
             try:
                 return extract_with_account(video_id, fmt, cookiefile), True
             except Exception as e:
@@ -561,8 +588,6 @@ def resolve_audio(req: ResolveRequest):
             _coalesced[key] = shared
     if not leader:
         logger.info(f"{req.video_id} ({req.kind}): same resolve already running, waiting for its answer")
-        if req.forbidden and not req.background:
-            remember_account_first(req.video_id, 'forbidden')
         if not shared.done.wait(COALESCE_WAIT_S):
             raise HTTPException(status_code=502, detail='the same resolve is still running')
         if shared.error is not None:
@@ -590,6 +615,8 @@ def resolve_one(req: ResolveRequest):
         _inflight[token] = time.time() + HUNG_AFTER_S
     try:
         info, via_account = resolve_info(req.video_id, fmt, req.kind, req.background, req.forbidden)
+        if not req.background:
+            remember_last_way(req.video_id, via_account)
 
         with _state_lock:
             _infra_failures = 0

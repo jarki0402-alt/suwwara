@@ -65,8 +65,18 @@ describe('refusals', () => {
 
   it('reads "unplayable" to the player while a song is on hold', () => {
     noteStuck('loop2', 'test');
-    noteStuck('loop2', 'test');
+    noteStuck('loop2', 'test', Date.now() + 61_000);
     expect(playability('loop2')).toBe('unplayable');
+  });
+
+  it('counts the parallel chunk fetches of one failed play as one bad ending', () => {
+    const now = 1_000_000;
+    expect(noteStuck('burst', 'test', now)).toBe(false);
+    expect(noteStuck('burst', 'test', now + 200)).toBe(false);
+    expect(noteStuck('burst', 'test', now + 5_000)).toBe(false);
+    expect(refusalFor('burst', now + 5_000)).toBeNull();
+    // A real second try, a minute or more later, still puts a looping song on hold.
+    expect(noteStuck('burst', 'test', now + 70_000)).toBe(true);
   });
 
   it('forgets a lone bad ending after the window', () => {

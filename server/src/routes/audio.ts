@@ -1,7 +1,7 @@
 import { Router, type Response } from 'express';
 import { recordAudio } from '../metrics/usage';
 import { getCachedTrack, openTrackStream, readCachedHead, storeTrack, type CachedTrack } from '../youtube/diskCache';
-import { playability, sendRefusal } from '../youtube/refusals';
+import { noteStuck, playability, sendRefusal } from '../youtube/refusals';
 import { invalidateAudio, resolveAudio, ResolveAbortedError, type AudioQuality, type ResolvedAudio } from '../youtube/stream';
 import { buildHlsPlaylist } from './video';
 
@@ -283,12 +283,23 @@ async function fetchChunkUpstream(ctx: TrackContext, index: number): Promise<Chu
       // eslint-disable-next-line no-console
       console.warn(`[audio] ${ctx.cacheKey}: upstream answered ${upstream.status} for the chunk at byte ${start}${refreshes < MAX_URL_REFRESHES_PER_FETCH ? ', re-resolving' : ', giving up'}`);
       await upstream.body?.cancel().catch(() => {});
-      if (refreshes >= MAX_URL_REFRESHES_PER_FETCH) throw new Error(`upstream answered ${upstream.status}`);
+      if (refreshes >= MAX_URL_REFRESHES_PER_FETCH) {
+        if (upstream.status === 403) {
+          // Refused again with a link resolved moments ago (through the backup account, see below): drop it so the
+          // next try resolves anew instead of streaming the same refusal, and count it toward the song's hold
+          // (refusals.ts 'stuck'), which ends the retry loop this used to be.
+          await invalidateAudio(ctx.videoId, ctx.quality, ctx.audio.url);
+          noteStuck(ctx.videoId, 'its fresh link was refused (403)');
+        }
+        throw new Error(`upstream answered ${upstream.status}`);
+      }
       refreshes += 1;
       await invalidateAudio(ctx.videoId, ctx.quality, ctx.audio.url);
       // Playback priority: this repairs a track someone is hearing right now. No abort
       // signal on purpose — the fetch is shared with other requests and read-ahead.
-      ctx.audio = await resolveAudio(ctx.videoId, ctx.quality, PLAYBACK_PRIORITY);
+      // A 403 also asks ytdlp-service for the backup account first: an anonymous link YouTube refuses to stream is
+      // usually refused again when resolved the same way (404/410 are just a stale link, a plain re-resolve fixes them).
+      ctx.audio = await resolveAudio(ctx.videoId, ctx.quality, PLAYBACK_PRIORITY, undefined, { forbidden: upstream.status === 403 });
       continue;
     }
 

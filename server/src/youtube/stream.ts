@@ -1,7 +1,7 @@
 import { sql } from '../db/client';
 import { recordResolve } from '../metrics/resolveStats';
 import { PriorityLimiter, ResolveAbortedError, type ResolvePriority, type TaskHandle } from './priorityLimiter';
-import { parseRefusal, refusalFor, rememberRefusal, ResolveRefusedError } from './refusals';
+import { noteStuck, parseRefusal, refusalFor, rememberRefusal, ResolveRefusedError } from './refusals';
 
 export { ResolveAbortedError, ResolveRefusedError };
 
@@ -99,10 +99,15 @@ export function scheduleOnResolver<T>(priority: ResolvePriority, fn: () => Promi
 // left this fetch() pending forever — and since every resolve funnels through
 // the single-slot limiter above, one stuck request silently froze audio
 // resolution for every track, for every user, until the container restarted.
-// Set comfortably above ytdlp-service's own internal `socket_timeout: 20`
-// (server/ytdlp-service/main.py) so that timeout gets a chance to fire and
-// return a clean error first; this is the backstop for when it doesn't.
-const RESOLVE_TIMEOUT_MS = 15000;
+// Set above ytdlp-service's own longest watchdog deadline (JS_HUNG_AFTER_S, 120 s, in
+// server/ytdlp-service/main.py), so the service always finishes or dies first and this is only the backstop.
+// It was 15 s until 2026-12-20: when YouTube distrusts the VM's IP, songs go through web_music, whose JavaScript
+// challenge Node solves at ~300MB and full CPU, 20-40 s on a busy VM. The backend gave up at 15 s and freed its single
+// slot while ytdlp-service kept solving; the player's retry then started a second Node next to the first, both swapped,
+// both passed the 45 s watchdog, the service was killed and the work of both was lost, over and over. Waiting longer
+// keeps one solve at a time and lets its result land in audio_cache. A service that is down still fails at once
+// (connection refused), and one that dies mid-resolve closes the socket, so nothing waits the full 130 s for that.
+const RESOLVE_TIMEOUT_MS = 130_000;
 
 // The single yt-dlp slot means one wedged resolve makes everything behind it wait its full timeout in turn — with
 // YouTube unreachable, a tapped song sat 45-60s behind a line of doomed attempts. After a few failures in a row the
@@ -201,13 +206,13 @@ export function resolveQueueState(): { pending: number; active: number } {
   return { pending: limit.pendingCount, active: limit.activeCount };
 }
 
-function startJob(videoId: string, quality: AudioQuality, priority: ResolvePriority, background: boolean): ResolveJob {
+function startJob(videoId: string, quality: AudioQuality, priority: ResolvePriority, background: boolean, forbidden: boolean): ResolveJob {
   const key = `${videoId}:${quality}`;
   const startedAt = Date.now();
   // eslint-disable-next-line no-console
   console.log(`[audio] ${videoId} (${quality}): CACHE MISS, queued for yt-dlp (priority: ${priority}, queue depth: ${limit.pendingCount}, active: ${limit.activeCount})`);
 
-  const { promise: raw, handle } = limit.schedule(priority, () => callResolver(videoId, quality, 'audio', { background }));
+  const { promise: raw, handle } = limit.schedule(priority, () => callResolver(videoId, quality, 'audio', { background, forbidden }));
   const promise = raw
     .then(async (audio) => {
       const expiresAt = cacheExpiryMs(audio.url);
@@ -253,13 +258,17 @@ function startJob(videoId: string, quality: AudioQuality, priority: ResolvePrior
  *
  * `background`: the server's own warming (resolveWarmer.ts). It never spends the backup YouTube account and its
  * refusals are not remembered for anyone else, see callResolver.
+ *
+ * `forbidden`: googlevideo just answered 403 for this song's freshly resolved link (routes/audio.ts). ytdlp-service then
+ * goes to the backup account first for it: an anonymous link that resolves but streams 403 kept doing so on every
+ * re-resolve (2026-12-20, a few songs looping all night), and that path never reached the account on its own.
  */
 export async function resolveAudio(
   videoId: string,
   quality: AudioQuality,
   priority: ResolvePriority = 'high',
   signal?: AbortSignal,
-  { background = false }: { background?: boolean } = {},
+  { background = false, forbidden = false }: { background?: boolean; forbidden?: boolean } = {},
 ): Promise<ResolvedAudio> {
   const key = `${videoId}:${quality}`;
 
@@ -288,7 +297,7 @@ export async function resolveAudio(
     console.log(`[audio] ${videoId} (${quality}): joined in-flight resolve already running`);
     if (priority === 'high') job.handle.promote();
   } else {
-    job = startJob(videoId, quality, priority, background);
+    job = startJob(videoId, quality, priority, background, forbidden);
     inFlight.set(key, job);
   }
 
@@ -336,7 +345,7 @@ export async function callResolver(
   videoId: string,
   quality: string,
   kind: 'audio' | 'video',
-  { background = false }: { background?: boolean } = {},
+  { background = false, forbidden = false }: { background?: boolean; forbidden?: boolean } = {},
 ): Promise<ResolvedStream> {
   // Checked again here for the music video's resolves (video.ts), which come straight to this function. Only the final
   // answers: a "limited" is resolveAudio's call (prefetches wait it out, taps try again), and a music video is a tap.
@@ -351,7 +360,7 @@ export async function callResolver(
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ video_id: videoId, quality, kind, background }),
+      body: JSON.stringify({ video_id: videoId, quality, kind, background, forbidden }),
       signal: AbortSignal.timeout(RESOLVE_TIMEOUT_MS),
     });
 
@@ -382,12 +391,30 @@ export async function callResolver(
     };
   } catch (error) {
     if (error instanceof ResolveRefusedError) throw error;
+    // A resolve that died halfway (our timeout, or ytdlp-service killed by its watchdog mid-request) is the one that
+    // costs a whole Node solve each time, so twice for the same song puts it on hold (refusals.ts 'stuck'). Not a
+    // service that was simply down (refused connection, unknown host): that says nothing about the song, and an outage
+    // must not put every song tapped during it on hold. Not the warmer either: nobody is waiting on it.
+    if (!background && diedMidResolve(error)) noteStuck(videoId, 'resolve died mid-request');
     consecutiveFailures += 1;
     if (consecutiveFailures >= BREAKER_FAILURES) breakerOpenUntil = Date.now() + BREAKER_OPEN_MS;
     // eslint-disable-next-line no-console
     console.error(`[${kind}] ${videoId} (${quality}): yt-dlp microservice FAILED: ${(error as Error).message}`);
     throw new Error(`yt-dlp microservice failed to resolve ${kind} for ${videoId}: ${(error as Error).message}`);
   }
+}
+
+const DIED_MID_RESOLVE_CODES = new Set(['ECONNRESET', 'UND_ERR_SOCKET', 'EPIPE']);
+
+function diedMidResolve(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  // AbortSignal.timeout() rejects with a DOMException named TimeoutError.
+  if (error.name === 'TimeoutError') return true;
+  // undici's "fetch failed" carries the socket's own error as its cause.
+  const cause = (error as Error & { cause?: unknown }).cause as { code?: unknown; message?: unknown } | undefined;
+  const code = typeof cause?.code === 'string' ? cause.code : '';
+  if (DIED_MID_RESOLVE_CODES.has(code)) return true;
+  return typeof cause?.message === 'string' && cause.message.includes('other side closed');
 }
 
 export interface YoutubeAccountStatus {

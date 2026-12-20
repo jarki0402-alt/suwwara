@@ -427,6 +427,25 @@ Pembuka (nama bulan besar) → total menit (angka menghitung naik) + jumlah puta
 - "Hapus riwayat" di Pengaturan ikut menghapus data rekap.
 - Ketuk lagu di kartu untuk langsung memutarnya.
 
+## Rencana detail: Resolve tahan banting saat YouTube mencurigai IP VM (disetujui 2026-12-20)
+
+**Kejadian 2026-12-19/20.** Satu resolve macet lebih dari 45 dtk, ytdlp-service keluar sendiri (pengaman `HUNG_AFTER_S`), lalu Docker gagal menyalakannya (`failed to create task: AlreadyExists`): semua lagu baru gagal ±17 jam. Setelah dipulihkan, YouTube menolak banyak lagu populer di `visionos` ("not a bot"), sehingga lagu-lagu itu lewat `web_music` (Node pemecah tantangan JavaScript, ±300MB, CPU penuh). Rantai yang membuat VM tumbang:
+1. Backend menunggu resolve hanya 15 dtk (`RESOLVE_TIMEOUT_MS`); di VM yang sesak jalur Node bisa 20–40 dtk. Backend menyerah, slot antrean lepas, tapi ytdlp-service tetap bekerja; percobaan ulang pemutar mengirim resolve kedua untuk lagu yang sama, jadi dua Node berjalan bersamaan (terlihat dua `MainThread` di `top`).
+2. CPU dan swap penuh, resolve lewat 45 dtk, ytdlp-service dibunuh. Hasil yang hampir selesai hilang, dan ingatan "video ini lewat akun dulu" (di memori) ikut hilang.
+3. Link dari jalur tanpa akun yang lolos resolve kadang ditolak 403 saat audionya diambil. Backend resolve ulang ke jalur yang sama (akun tidak pernah dicoba di sini), 403 lagi, menyerah, lalu pemutar mencoba lagi dari awal. Tidak ada rem.
+
+**Perbaikan** (hanya aktif di jalur bermasalah; lagu yang lolos `visionos` tidak berubah):
+1. **403 saat streaming → resolve ulang lewat akun.** Backend memberi tanda `forbidden` pada resolve ulang setelah 403; ytdlp-service lalu mencatat video itu "lewat akun dulu" dan mencoba akun lebih dulu.
+2. **Rem per lagu.** Lagu yang tetap 403 setelah resolve ulang, atau yang resolve-nya dua kali berakhir dengan ytdlp-service mati/timeout, ditandai **tidak bisa diputar selama 10 menit** (backend, `refusals.ts`, alasan baru `stuck`). Pemutar sudah bisa membaca ini (`playability: unplayable` → pesan + lewati), jadi tidak ada perubahan aplikasi. Kegagalan karena ytdlp-service memang mati (koneksi ditolak) tidak dihitung, supaya pemadaman tidak menandai semua lagu.
+3. **Ingatan ytdlp-service disimpan ke file** di volume `suwwara-ytdlp-cache` (sudah ada): daftar "lewat akun dulu" dan "klien yang berhasil" per video. Dimuat saat start, ditulis saat berubah, tetap dibatasi 500 entri masing-masing.
+4. **Pengaman macet lebih longgar untuk jalur Node.** Batas tetap 45 dtk, tapi resolve yang sedang di `web_music` (tanpa atau dengan akun) diberi 120 dtk sejak langkah itu dimulai. Backend menunggu sampai 130 dtk (di atas batas itu), sehingga hasil yang lambat tetap terpakai dan tersimpan di cache, bukan dibuang lalu diulang.
+5. **Penjaga container di VM** (`deploy/host-watchdog/`, systemd timer tiap 2 menit, skrip pendek tanpa proses menetap): container Suwwara yang berhenti karena gagal (kode keluar bukan 0 atau ada `State.Error`) lebih dari 2 menit dibuang lalu dibuat ulang (`docker compose rm -sf` + `up -d --no-build`). Container yang dihentikan dengan sengaja (kode 0/143) tidak disentuh.
+6. **Satu Node dalam satu waktu.** ytdlp-service menggabungkan resolve yang sama yang datang bersamaan (menunggu hasil yang pertama), dan jalur `web_music` dijaga semaphore 1.
+7. **Klien yang berhasil per video diingat lintas restart** (bagian dari nomor 3): resolve ulang lagu populer langsung ke jalur yang terbukti, tanpa membayar penolakan `visionos` dulu.
+8. **yt-dlp diperbarui otomatis tiap minggu di GitHub Actions** (jadwal Senin pagi WIB, hanya `ytdlp-service`, tanpa cache). VM tetap memasangnya manual (`pull` + `up -d`), jadi tidak ada pembaruan diam-diam.
+
+**Tidak berubah:** satu slot resolve di backend (`PriorityLimiter(1)`), urutan klien, batas akun 200/jam, perilaku lagu biasa. Tidak ada dependency atau proses menetap baru.
+
 ## Sengaja tidak dikerjakan (dan alasannya)
 
 Dicatat supaya tidak dibahas ulang dari nol.

@@ -290,7 +290,7 @@ Bot yang memutar lagu Suwwara di voice channel Discord. Container terpisah (`dis
 ```bash
 docker compose up -d                 # sekali: backend ikut jaringan "bot" (recreate beberapa detik)
 docker compose --profile discord pull discord-bot            # unduh image bot dari ghcr.io (dibangun GitHub Actions)
-docker compose --profile discord up -d --no-deps discord-bot
+docker compose --profile discord up -d --no-deps --no-build discord-bot
 docker compose logs -f discord-bot   # harus ada "masuk sebagai bot" dan "online sebagai Suwwara#..."
 ```
 6. **Undang ke server**: buka `https://discord.com/oauth2/authorize?client_id=<APPLICATION_ID>&scope=bot+applications.commands&permissions=3230720` (izin minimal: View Channel, Send Messages, Embed Links, Read Message History, Connect, Speak). Server di `DISCORD_BOOTSTRAP_GUILDS` langsung aktif; server lain menunggu tombol Setujui di DM pemilik.
@@ -311,6 +311,24 @@ Prosesnya keluar sendiri setelah "akun bot dibuat" (`process.exit`: tanpa itu ko
 **Jangan build di VM** (image bot sudah dibangun GitHub Actions, lihat "Deploy biasa berikutnya"). Kalau terpaksa build lokal di VM: **jangan `up --build discord-bot` tanpa `--no-deps`**: itu ikut membangun ulang backend (dependensinya) bersamaan dengan bot, dan e2-micro kehabisan RAM sampai SSH putus (kejadian 2026-12-01). Build pertama bot ~3–5 menit; kalau VM baru saja dipakai build frontend/backend atau `free -h` menunjukkan "available" < 250MB, pasang swap sementara dulu (langkah 4 di atas). Kalau SSH terlanjur putus: tunggu 3–5 menit, coba lagi; kalau tetap tidak bisa, Google Cloud Console → VM → **Reset**. Semua container Suwwara `restart: unless-stopped`, jadi hidup lagi sendiri.
 
 Mematikan: `docker compose stop discord-bot`. Token bocor: Reset Token di portal, isi `.env`, jalankan ulang langkah 5. Kualitas: naikkan bitrate voice channel ke 96 kbps (Edit Channel, tanpa boost).
+
+## 17. Penjaga container (sekali pasang)
+
+`restart: unless-stopped` menyalakan lagi container yang prosesnya keluar, tapi tidak menolong bila Docker sendiri gagal menyalakannya. 2026-12-19: `ytdlp-service` keluar (pengaman macetnya), Docker gagal menyalakannya lagi (`failed to create task for container: AlreadyExists`), dan semua lagu baru gagal ±17 jam. [deploy/host-watchdog/](./deploy/host-watchdog/) memeriksa tiap 2 menit lewat systemd timer (skrip pendek, tidak ada proses yang menetap): container Suwwara yang berhenti **karena gagal** (kode keluar bukan 0/137/143, atau Docker mencatat error) lebih dari 2 menit dibuang lalu dibuat ulang (`docker compose rm -sf` + `up -d --no-build`). Container yang kamu hentikan sendiri (`docker stop`, `docker compose stop`) tidak disentuh.
+
+```bash
+cd ~/suwwara && git pull
+sed "s|@DIR@|$PWD|g" deploy/host-watchdog/suwwara-watchdog.service | sudo tee /etc/systemd/system/suwwara-watchdog.service >/dev/null
+sudo cp deploy/host-watchdog/suwwara-watchdog.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now suwwara-watchdog.timer
+DRY_RUN=1 ./deploy/host-watchdog/suwwara-watchdog.sh     # uji: normalnya tidak mencetak apa-apa
+systemctl list-timers suwwara-watchdog.timer             # jadwal berikutnya
+```
+
+- Lihat apa yang pernah dilakukannya: `journalctl -u suwwara-watchdog --since today` (diam = semua sehat).
+- Matikan sementara (misalnya saat perawatan): `sudo touch /etc/suwwara-watchdog.disabled`; nyalakan lagi: `sudo rm /etc/suwwara-watchdog.disabled`. Copot total: `sudo systemctl disable --now suwwara-watchdog.timer`.
+- Skripnya dijalankan langsung dari folder repo, jadi `git pull` sudah membawa versi terbarunya; unit systemd hanya perlu dipasang ulang bila file `.service`/`.timer` berubah.
+- Kalau log terus menulis "recreating ... failed", Docker-nya sendiri yang bermasalah: `sudo systemctl restart docker` lalu `docker compose up -d --no-build`.
 
 ## Pulihkan akses admin (lupa sandi)
 
@@ -340,18 +358,20 @@ Sejak 2026-12-03 image dibangun di server GitHub ([.github/workflows/images.yml]
 ```bash
 cd ~/suwwara
 git pull                                                  # docker-compose.yml, nginx, dsb. ikut terbaru
-docker compose pull backend frontend ytdlp-service        # hanya mengunduh yang berubah
-docker compose up -d                                      # mengganti container yang image-nya berubah saja
-docker compose --profile discord pull discord-bot && docker compose --profile discord up -d --no-deps discord-bot   # bila bot dipakai
+# Satu per satu: tiga unduhan sekaligus membuat VM 1GB sibuk mengekstrak dan ghcr.io sempat timeout (2026-12-03).
+# Gagal/timeout? Ulangi baris itu saja. Jangan lanjut ke `up` sebelum ketiganya "Pulled".
+docker compose pull backend && docker compose pull frontend && docker compose pull ytdlp-service
+docker compose up -d --no-build                           # --no-build: image belum ada = gagal, bukan build diam-diam di VM
+docker compose --profile discord pull discord-bot && docker compose --profile discord up -d --no-deps --no-build discord-bot   # bila bot dipakai
 docker compose ps && docker compose logs --tail=20 backend
 docker image prune -f                                     # buang image lama tanpa nama (bukan cache build)
 ```
 
-**Jangan pakai `--build` di VM** (`up -d --build` membangun lagi di VM, kembali lambat). `build:` di compose tetap ada untuk laptop: `docker compose up -d --build` di Mac jalan seperti biasa.
+**Jangan pakai `--build` di VM, dan selalu `--no-build`** (tanpa itu, `up -d` yang tidak menemukan image, misalnya karena pull timeout, membangunnya sendiri di VM). `build:` di compose tetap ada untuk laptop: `docker compose up -d --build` di Mac jalan seperti biasa.
 
 **Pertama kali saja**: paket image baru di ghcr.io bisa berstatus *Private* walau repo publik, dan `docker compose pull` di VM lalu gagal `unauthorized`/`denied`. Buka GitHub → profil jarki0402-alt → **Packages** → tiap `suwwara-*` → **Package settings** → **Change visibility** → **Public**. Isinya hanya kode yang memang sudah publik di repo (`.env` dan `youtube-account/` tidak pernah ada di GitHub).
 
-**Perbarui yt-dlp** (YouTube berubah, resolve mulai gagal): GitHub → Actions → **images** → **Run workflow**, centang "Bangun ulang ytdlp-service tanpa cache", lalu di VM `docker compose pull ytdlp-service && docker compose up -d ytdlp-service`.
+**Perbarui yt-dlp**: sejak 2026-12-20 GitHub membangun ulang `ytdlp-service` tanpa cache **setiap Senin 02:00 WIB** (hanya image itu, aplikasi di HP tidak ikut ter-update). VM tidak memasangnya sendiri; cukup sesekali (atau saat banyak lagu gagal) jalankan di VM `docker compose pull ytdlp-service && docker compose up -d --no-build ytdlp-service`. Butuh yang lebih baru sebelum Senin (YouTube berubah, resolve mulai gagal): GitHub → Actions → **images** → **Run workflow**, centang "Bangun ulang ytdlp-service tanpa cache", tunggu hijau, lalu perintah VM yang sama. Cek versi: `docker compose exec ytdlp-service python -c "import yt_dlp;print(yt_dlp.version.__version__)"`.
 
 **Rollback**: setiap image juga diberi tag sha pendek commit-nya (lihat `git log --oneline`). Di `.env` VM isi `SUWWARA_TAG=<sha>` lalu `docker compose pull && docker compose up -d`; kosongkan lagi untuk kembali ke `latest`. Kode di VM (`git checkout <sha>`) sebaiknya disamakan bila `docker-compose.yml`/nginx ikut berubah.
 
@@ -366,6 +386,7 @@ docker image prune -f                                     # buang image lama tan
 | "Layanan sedang tidak tersedia" saat masuk | Backend/database belum siap atau mati: `docker compose ps`, `docker compose logs backend | tail -40` |
 | "Terlalu banyak percobaan" | 5 kali salah sandi → terkunci 15 menit (per IP+pengguna). Admin bisa membukanya di Dashboard → Keamanan → Buka, atau restart backend |
 | Akun musik kosong padahal punya playlist lama | Playlist lama masih di "akun lama": konsol → Pengguna, buat/ulangi dengan pilihan pustaka lama (akun yang sudah dibuat kosong bisa dihapus dan dibuat ulang) |
+| Satu lagu dilewati dengan pesan "dibatasi YouTube" padahal lagu lain jalan | Lagu itu dua kali berakhir buruk berturut-turut (link-nya ditolak 403 walau sudah lewat akun cadangan, atau resolve-nya mati di tengah jalan) dan sengaja ditahan 10 menit supaya tidak berputar ulang membebani CPU. Log backend: `grep "on hold"`. Reda sendiri; restart backend menghapusnya seketika |
 | Banyak lagu "Coba lagi", log yt-dlp "not a bot" | YouTube mencurigai IP VM, biasanya reda sendiri dalam jam. Lagu itu diingat 2 menit (tak ditembak berulang). Pasang akun cadangan (langkah 15) bila sering |
 | Audio tak berbunyi setelah masuk | Cek cookie `suwwara_session` ada; `docker compose logs backend | grep audio | tail` |
 | Semua pengunjung tampak dari satu IP di log Keamanan | Sumber tunnel bukan IP privat: tambahkan rentangnya di blok `geo` `nginx.conf`, rebuild frontend |

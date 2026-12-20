@@ -1,0 +1,10 @@
+# Installed by DEPLOY.md §17, which fills in @DIR@ (the Suwwara checkout on the VM). See suwwara-watchdog.sh for why.
+[Unit]
+Description=Suwwara: recreate containers Docker failed to restart
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Environment=SUWWARA_DIR=@DIR@
+ExecStart=@DIR@/deploy/host-watchdog/suwwara-watchdog.sh

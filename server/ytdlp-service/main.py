@@ -18,20 +18,38 @@ app = FastAPI()
 # hung yt-dlp/BotGuard call used to leave every resolve failing until someone ran `docker compose restart` by hand.
 # The process exits instead and `restart: unless-stopped` brings it back in a few seconds.
 HUNG_AFTER_S = 45
+# A JavaScript client (web_music, JS_CLIENTS) gets longer: Node solving YouTube's challenge on a VM that is already
+# swapping took 20-40 s on 2026-12-19, and 45 s from the start of the whole resolve killed the service in the middle of
+# solves that would have worked, throwing away what it had learned (see the state file below) and starting over. The
+# clock restarts when that client starts, so a resolve still cannot hang forever, only longer while Node is working.
+JS_HUNG_AFTER_S = 120
+# How long a resolve waits for the one JavaScript slot (_js_slot) before going on without that client.
+JS_WAIT_S = 60
 MAX_CONSECUTIVE_INFRA_FAILURES = 5
 INFRA_ERROR_MARKERS = ('timed out', 'timeout', 'temporary failure', 'network is unreachable', 'connection refused', 'connection reset', 'name or service not known')
+# Thread -> the time by which its resolve must be done, else the watchdog restarts the service.
 _inflight: dict[int, float] = {}
 _state_lock = threading.Lock()
 _infra_failures = 0
+
+
+def set_deadline(seconds: float) -> None:
+    """From now, this thread's resolve gets `seconds` more before the watchdog calls it hung."""
+    token = threading.get_ident()
+    with _state_lock:
+        if token in _inflight:
+            _inflight[token] = time.time() + seconds
 
 
 def _watchdog() -> None:
     while True:
         time.sleep(5)
         with _state_lock:
-            oldest = min(_inflight.values(), default=None)
-        if oldest is not None and time.time() - oldest > HUNG_AFTER_S:
-            logger.error('A resolve has been running for over %ss; exiting so the container restarts.', HUNG_AFTER_S)
+            soonest = min(_inflight.values(), default=None)
+        if soonest is not None and time.time() > soonest:
+            logger.error('A resolve ran past its deadline (%ss, %ss while Node solves a challenge); exiting so the container restarts.', HUNG_AFTER_S, JS_HUNG_AFTER_S)
+            # What it learned so far survives the restart (save_state is defined below; only called long after import).
+            save_state()
             os._exit(1)
 
 
@@ -44,6 +62,9 @@ class ResolveRequest(BaseModel):
     kind: str = 'audio'  # 'audio' or 'video'
     # The server's own warming, nobody waiting on it: never uses the backup account (resolve_info).
     background: bool = False
+    # googlevideo answered 403 for this video's last link while streaming it (server/src/routes/audio.ts): the account
+    # goes first for it, see resolve_info.
+    forbidden: bool = False
 
 EXT_TO_MIME = {
     'm4a': 'audio/mp4',
@@ -108,6 +129,14 @@ ACCOUNT_CLIENTS = ['web_music']
 # skipped (the anonymous order goes on to android/ios, the account waits), never risking the OOM killer.
 JS_CLIENTS = {'web_music'}
 MIN_FREE_FOR_JS_MB = 600
+# One Node solve at a time, whatever asks for it (/resolve, /extras, a music video). Two at once on this VM (2026-12-19:
+# two `MainThread` processes at 130% CPU each, half the CPU time in swap waits) made both slow enough to pass the
+# watchdog. The backend's single resolve slot is meant to prevent that, but it is not the only caller.
+_js_slot = threading.Semaphore(1)
+
+class JsBusy(Exception):
+    """The JavaScript slot stayed taken for JS_WAIT_S: this client is skipped for this resolve. Says nothing about the
+    video or the account. (Worded without "timeout": INFRA_ERROR_MARKERS would count it as a network failure.)"""
 
 def enough_memory_for(clients) -> bool:
     if not JS_CLIENTS.intersection(clients or []):
@@ -136,11 +165,14 @@ def attempts_for(video_id: str):
 
 def remember_client(video_id: str, attempt: int) -> None:
     with _state_lock:
-        _working_client.pop(video_id, None)
+        changed = _working_client.pop(video_id, None) is not None
         if attempt > 0:
             _working_client[video_id] = attempt
+            changed = True
             while len(_working_client) > MAX_REMEMBERED_CLIENTS:
                 _working_client.pop(next(iter(_working_client)))
+    if changed:
+        mark_state_dirty()
 
 POT_PROVIDER = 'http://bgutil-provider:4416'
 # Every client but visionos needs a GVS PO token for its audio URLs (web_music, android and ios all: yt-dlp's
@@ -191,9 +223,22 @@ def extract(video_id: str, fmt: str, clients, cookiefile=None, ydl_logger=None):
         ydl_opts['cookiefile'] = cookiefile
     if ydl_logger:
         ydl_opts['logger'] = ydl_logger
-    wake_pot_provider(clients)
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+    needs_js = bool(JS_CLIENTS.intersection(clients or []))
+    if needs_js:
+        set_deadline(JS_WAIT_S + 10)
+        if not _js_slot.acquire(timeout=JS_WAIT_S):
+            set_deadline(HUNG_AFTER_S)
+            raise JsBusy(f'{clients} skipped: another JavaScript challenge was still being solved after {JS_WAIT_S}s')
+        set_deadline(JS_HUNG_AFTER_S)
+    try:
+        wake_pot_provider(clients)
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+    finally:
+        if needs_js:
+            _js_slot.release()
+            # The clients after this one (android/ios, or nothing) are back on the ordinary clock.
+            set_deadline(HUNG_AFTER_S)
     if not info or not info.get('url'):
         raise Exception("No stream URL found in extracted info")
     return info
@@ -257,7 +302,8 @@ WORKING_COOKIES = '/tmp/youtube-cookies.txt'
 #    account first, until an anonymous resolve works again (a probe every few minutes, or the warmer), not a fixed time;
 #  - otherwise anonymous first, as always: one account carrying every listener from a datacenter IP is exactly what
 #    gets an account flagged, so it carries only what anonymous resolving cannot.
-VIDEO_ACCOUNT_FIRST_S = {'limited': 6 * 60 * 60, 'account': 7 * 24 * 60 * 60}
+# forbidden: an anonymous link that resolved but streamed 403 (ResolveRequest.forbidden), as long as a "not a bot".
+VIDEO_ACCOUNT_FIRST_S = {'limited': 6 * 60 * 60, 'account': 7 * 24 * 60 * 60, 'forbidden': 6 * 60 * 60}
 MAX_ACCOUNT_FIRST_VIDEOS = 500
 LIMITED_WINDOW_S = 10 * 60
 LIMITED_VIDEOS_FOR_ACCOUNT_FIRST = 3
@@ -341,6 +387,7 @@ def remember_account_first(video_id: str, why: str) -> None:
         _account_first_videos[video_id] = time.time() + VIDEO_ACCOUNT_FIRST_S[why]
         while len(_account_first_videos) > MAX_ACCOUNT_FIRST_VIDEOS:
             _account_first_videos.pop(next(iter(_account_first_videos)))
+    mark_state_dirty()
 
 def video_goes_to_account_first(video_id: str) -> bool:
     with _account_lock:
@@ -386,6 +433,12 @@ def extract_with_account(video_id: str, fmt: str, cookiefile: str):
     watch = CookiesWatch()
     try:
         info = extract(video_id, fmt, ACCOUNT_CLIENTS, cookiefile, watch)
+    except JsBusy:
+        # Never reached YouTube: neither a use of the hourly allowance nor a mark against the account.
+        with _account_lock:
+            if _account_uses:
+                _account_uses.pop()
+        raise
     except Exception as e:
         if watch.dead:
             note_cookies_dead()
@@ -415,10 +468,16 @@ def extract_with_account(video_id: str, fmt: str, cookiefile: str):
         _account['no_audio_streak'] = 0
     return info
 
-def resolve_info(video_id: str, fmt: str, kind: str, background: bool = False):
+def resolve_info(video_id: str, fmt: str, kind: str, background: bool = False, forbidden: bool = False):
     """(info, via_account). Raises Refused when YouTube said no in a way the backend should remember.
 
-    background: the server's own warming (resolveWarmer.ts), which nobody is waiting on: never spends the account."""
+    background: the server's own warming (resolveWarmer.ts), which nobody is waiting on: never spends the account.
+    forbidden: the last link streamed 403. That video goes to the account first from now on: resolving it anonymously
+    again only got another link YouTube refused to stream (2026-12-20, 5pJYJwfTkQ8 looping all night), and nothing on
+    that path ever reached the account, since the anonymous resolve itself "worked"."""
+    if forbidden and not background:
+        logger.warning(f"{video_id} ({kind}): its last link was refused while streaming (403), the backup account goes first for it")
+        remember_account_first(video_id, 'forbidden')
     cookiefile = None if background else account_cookiefile()
     if cookiefile:
         now = time.time()
@@ -478,15 +537,59 @@ def resolve_info(video_id: str, fmt: str, kind: str, background: bool = False):
                 raise Refused('gone', e)
     raise Refused(why, error)
 
+# Identical resolves that arrive while one is running wait for its answer instead of starting their own (2026-12-19: the
+# backend gave up after 15 s, the player retried, and a second Node solve for the same song started beside the first).
+# Holds only what is running right now, so it cannot grow past the number of requests in flight.
+COALESCE_WAIT_S = 130
+_coalesce_lock = threading.Lock()
+_coalesced: dict[tuple, 'SharedResolve'] = {}
+
+class SharedResolve:
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.result = None
+        self.error: HTTPException | None = None
+
 @app.post("/resolve")
 def resolve_audio(req: ResolveRequest):
+    key = (req.video_id, req.quality, req.kind, req.background)
+    with _coalesce_lock:
+        shared = _coalesced.get(key)
+        leader = shared is None
+        if leader:
+            shared = SharedResolve()
+            _coalesced[key] = shared
+    if not leader:
+        logger.info(f"{req.video_id} ({req.kind}): same resolve already running, waiting for its answer")
+        if req.forbidden and not req.background:
+            remember_account_first(req.video_id, 'forbidden')
+        if not shared.done.wait(COALESCE_WAIT_S):
+            raise HTTPException(status_code=502, detail='the same resolve is still running')
+        if shared.error is not None:
+            raise shared.error
+        return shared.result
+    try:
+        shared.result = resolve_one(req)
+        return shared.result
+    except HTTPException as e:
+        shared.error = e
+        raise
+    except Exception as e:
+        shared.error = HTTPException(status_code=502, detail=str(e))
+        raise
+    finally:
+        with _coalesce_lock:
+            _coalesced.pop(key, None)
+        shared.done.set()
+
+def resolve_one(req: ResolveRequest):
     fmt = format_selector(req.quality, req.kind)
     global _infra_failures
     token = threading.get_ident()
     with _state_lock:
-        _inflight[token] = time.time()
+        _inflight[token] = time.time() + HUNG_AFTER_S
     try:
-        info, via_account = resolve_info(req.video_id, fmt, req.kind, req.background)
+        info, via_account = resolve_info(req.video_id, fmt, req.kind, req.background, req.forbidden)
 
         with _state_lock:
             _infra_failures = 0
@@ -552,6 +655,82 @@ def account_status():
     }
 
 
+# ---- What this service learned, kept across restarts ---------------------------------------------------------------
+#
+# Which videos go to the account first, and which client worked last per video, used to live only in memory. Every
+# restart (the watchdog's, a deploy, Docker's own) forgot them, and on 2026-12-19 that turned into a loop: the songs
+# that needed the slow path paid for every refused client again, which was exactly what got the service killed next.
+# Kept in the yt-dlp cache volume (docker-compose.yml), a few KB at most: both maps stay capped at 500.
+STATE_FILE = '/root/.cache/yt-dlp/suwwara-state.json'
+# Written at most this often, from one small thread: a burst of resolves is one write, not one per resolve.
+STATE_SAVE_EVERY_S = 5
+_state_dirty = threading.Event()
+_save_lock = threading.Lock()
+
+def mark_state_dirty() -> None:
+    _state_dirty.set()
+
+def save_state() -> None:
+    try:
+        now = time.time()
+        with _account_lock:
+            account_first = {v: until for v, until in _account_first_videos.items() if until > now}
+        with _state_lock:
+            # By client name, not position: a reordered CLIENT_ATTEMPTS must not send a video to the wrong client.
+            working = {v: '+'.join(CLIENT_ATTEMPTS[i]) for v, i in _working_client.items() if 0 < i < len(CLIENT_ATTEMPTS)}
+        data = json.dumps({'version': 1, 'accountFirst': account_first, 'workingClient': working})
+        with _save_lock:
+            os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
+            tmp = STATE_FILE + '.tmp'
+            with open(tmp, 'w') as f:
+                f.write(data)
+            # Atomic: a restart in the middle of a write leaves the previous file, never half of one.
+            os.replace(tmp, STATE_FILE)
+    except Exception as e:
+        logger.warning('Could not save %s (%s); resolving goes on without it.', STATE_FILE, str(e)[:160])
+
+def load_state() -> None:
+    try:
+        with open(STATE_FILE) as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return
+    except Exception as e:
+        logger.warning('Ignoring unreadable %s (%s).', STATE_FILE, str(e)[:160])
+        return
+    now = time.time()
+    by_name = {'+'.join(clients): i for i, clients in enumerate(CLIENT_ATTEMPTS)}
+    try:
+        account_first = data.get('accountFirst') or {}
+        working = data.get('workingClient') or {}
+        with _account_lock:
+            for video_id, until in account_first.items():
+                if isinstance(video_id, str) and isinstance(until, (int, float)) and until > now:
+                    _account_first_videos[video_id] = float(until)
+            while len(_account_first_videos) > MAX_ACCOUNT_FIRST_VIDEOS:
+                _account_first_videos.pop(next(iter(_account_first_videos)))
+        with _state_lock:
+            for video_id, name in working.items():
+                attempt = by_name.get(name) if isinstance(name, str) else None
+                if isinstance(video_id, str) and attempt:
+                    _working_client[video_id] = attempt
+            while len(_working_client) > MAX_REMEMBERED_CLIENTS:
+                _working_client.pop(next(iter(_working_client)))
+        logger.info('Loaded %s: %s videos go to the account first, %s remembered clients.', STATE_FILE, len(_account_first_videos), len(_working_client))
+    except Exception as e:
+        logger.warning('Ignoring %s (%s).', STATE_FILE, str(e)[:160])
+
+def _state_saver() -> None:
+    while True:
+        _state_dirty.wait()
+        time.sleep(STATE_SAVE_EVERY_S)
+        _state_dirty.clear()
+        save_state()
+
+load_state()
+threading.Thread(target=_state_saver, daemon=True).start()
+
+
 # ---- Podcast episodes: chapters + transcript -------------------------------------------------------------------
 
 class ExtrasRequest(BaseModel):
@@ -604,7 +783,7 @@ def episode_extras(req: ExtrasRequest):
     # One extraction for both, through the same clients as /resolve; the caption file itself is a plain GET.
     token = threading.get_ident()
     with _state_lock:
-        _inflight[token] = time.time()
+        _inflight[token] = time.time() + HUNG_AFTER_S
     try:
         info = None
         order = [attempt for attempt in attempts_for(req.video_id) if enough_memory_for(CLIENT_ATTEMPTS[attempt])]

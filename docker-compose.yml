@@ -2,7 +2,8 @@
 # disk a chatty service — the backend logs every yt-dlp resolve — would eventually fill
 # it. 3 x 10MB per service is plenty to debug from and can never grow past that.
 # Images: built by GitHub Actions (.github/workflows/images.yml) and pulled from ghcr.io, so the 1GB VM never builds:
-#   docker compose pull backend frontend ytdlp-service && docker compose up -d
+#   docker compose pull backend && docker compose pull frontend && docker compose pull ytdlp-service
+#   docker compose up -d --no-build      (--no-build: a missing image fails instead of building on the VM)
 # SUWWARA_TAG (in .env) pins every image to one commit's short sha for a rollback; empty = latest. The `build:` entries
 # stay for a laptop: `docker compose up -d --build` builds locally under the same names, exactly as before.
 x-logging: &default-logging
@@ -134,7 +135,7 @@ services:
   # Optional extra: the Discord bot (discord-bot/, PRD "Rencana detail: Bot Discord"). It uses the backend as an
   # ordinary signed-in account and changes nothing in the PWA or desktop app. Off unless asked for, so a plain
   # `docker compose up -d` never starts it without its .env settings:
-  #   docker compose --profile discord pull discord-bot && docker compose --profile discord up -d --no-deps discord-bot
+  #   docker compose --profile discord pull discord-bot && docker compose --profile discord up -d --no-deps --no-build discord-bot
   # Stop it any time with `docker compose stop discord-bot`; Suwwara itself is unaffected.
   discord-bot:
     logging: *default-logging

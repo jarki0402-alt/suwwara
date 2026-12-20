@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { clearRefusals, parseRefusal, playability, refusalFor, refusalResponse, rememberRefusal, ResolveRefusedError } from '../../server/src/youtube/refusals';
+import { clearRefusals, noteStuck, parseRefusal, playability, refusalFor, refusalResponse, rememberRefusal, ResolveRefusedError } from '../../server/src/youtube/refusals';
 
 afterEach(() => clearRefusals());
 
@@ -49,5 +49,34 @@ describe('refusals', () => {
     for (let index = 0; index < 700; index += 1) rememberRefusal(`v${index}`, 'gone');
     expect(refusalFor('v0')).toBeNull();
     expect(refusalFor('v699')).toBe('gone');
+  });
+
+  it('puts a song on hold after its second bad ending, not its first', () => {
+    const now = 1_000_000;
+    expect(noteStuck('loop1', 'test', now)).toBe(false);
+    expect(playability('loop1')).toBe('ok');
+    expect(noteStuck('loop1', 'test', now + 60_000)).toBe(true);
+    expect(refusalFor('loop1', now + 60_000)).toBe('stuck');
+    expect(refusalResponse(new ResolveRefusedError('stuck', 'x'))?.status).toBe(410);
+    // Ten minutes, then a fresh try.
+    expect(refusalFor('loop1', now + 60_000 + 9 * 60_000)).toBe('stuck');
+    expect(refusalFor('loop1', now + 60_000 + 11 * 60_000)).toBeNull();
+  });
+
+  it('reads "unplayable" to the player while a song is on hold', () => {
+    noteStuck('loop2', 'test');
+    noteStuck('loop2', 'test');
+    expect(playability('loop2')).toBe('unplayable');
+  });
+
+  it('forgets a lone bad ending after the window', () => {
+    const now = 1_000_000;
+    noteStuck('once', 'test', now);
+    expect(noteStuck('once', 'test', now + 16 * 60_000)).toBe(false);
+    expect(refusalFor('once', now + 16 * 60_000)).toBeNull();
+  });
+
+  it('never takes "stuck" from ytdlp-service, it is only the backend\'s own', () => {
+    expect(parseRefusal('{"detail":{"reason":"stuck","message":"x"}}')).toBeNull();
   });
 });

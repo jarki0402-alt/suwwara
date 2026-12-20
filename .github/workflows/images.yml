@@ -16,10 +16,17 @@ on:
         description: "Bangun ulang ytdlp-service tanpa cache (ambil yt-dlp terbaru)"
         type: boolean
         default: false
+  # yt-dlp has to keep up with YouTube, and an image built from cache keeps whatever yt-dlp it had (2026-12-20: the VM
+  # was three weeks behind while songs failed). Every Monday 02:00 WIB only ytdlp-service is rebuilt without cache, so
+  # a fresh one is always waiting in ghcr.io. The VM still takes it only when someone pulls (DEPLOY.md), never silently;
+  # nothing else is rebuilt, so phones get no app update out of it.
+  schedule:
+    - cron: '0 19 * * 0'
 
-# A newer push makes an older run pointless: only the newest commit's images matter.
+# A newer push makes an older run pointless: only the newest commit's images matter. The weekly yt-dlp refresh has its
+# own group, so it never cancels a push's build halfway (nor the other way round).
 concurrency:
-  group: images-${{ github.ref }}
+  group: images-${{ github.ref }}-${{ github.event_name == 'schedule' && 'weekly' || 'build' }}
   cancel-in-progress: true
 
 permissions:
@@ -28,6 +35,7 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -81,3 +89,39 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/suwwara-${{ matrix.name }}:latest
             ghcr.io/${{ github.repository_owner }}/suwwara-${{ matrix.name }}:${{ env.SHORT_SHA }}
+
+  refresh-ytdlp:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Short sha
+        run: echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Same settings as the ytdlp-service entry of the build job, without the cache (see `schedule` above).
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./server/ytdlp-service
+          file: ./server/ytdlp-service/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          no-cache: true
+          cache-to: type=gha,scope=ytdlp-service,mode=max
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/suwwara-ytdlp-service:latest
+            ghcr.io/${{ github.repository_owner }}/suwwara-ytdlp-service:${{ env.SHORT_SHA }}

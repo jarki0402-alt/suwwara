@@ -1,0 +1,11 @@
+# Every 2 minutes, starting 3 minutes after boot (Docker brings everything up on its own first).
+[Unit]
+Description=Suwwara container watchdog, every 2 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=2min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

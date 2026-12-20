@@ -156,14 +156,17 @@ def enough_memory_for(clients) -> bool:
     return True
 
 # Which attempt worked last time for a video, so its next resolve (a music video's picture right after its sound, a
-# re-resolve hours later) starts there instead of paying for the clients that already failed it (~4.5s instead of
-# ~2s for videos visionos refuses). Bounded: oldest dropped past the cap.
+# re-resolve hours later) skips the clients that already failed it. Bounded: oldest dropped past the cap.
+# visionos is still asked first every time: its "no" costs ~1 s and no Node, and its "not a bot" is about a video for a
+# few hours, not forever. Skipping it (the first version) kept a video on web_music for good once visionos had refused
+# it once, and with this memory kept across restarts (2026-12-20) that meant for good: LztS3R1PZQA and h8P_C4CgXhU
+# were handed out visionos links again, yet kept getting web_music links that died after a few seconds.
 MAX_REMEMBERED_CLIENTS = 500
 _working_client: dict[str, int] = {}
 
 def attempts_for(video_id: str):
     first = _working_client.get(video_id, 0)
-    return list(range(first, len(CLIENT_ATTEMPTS)))
+    return [0] + list(range(max(first, 1), len(CLIENT_ATTEMPTS)))
 
 def remember_client(video_id: str, attempt: int) -> None:
     with _state_lock:

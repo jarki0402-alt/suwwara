@@ -451,6 +451,7 @@ Pembuka (nama bulan besar) → total menit (angka menghitung naik) + jumlah puta
 - 403 pada link `web_music` (dengan atau tanpa akun) → `web_music` dan akun dijauhkan dari video itu 30 menit; resolve ulang langsung ke android/ios, atau gagal sekali dengan cepat lalu dilewati pemutar.
 - Dua video berbeda dalam 30 menit → `web_music` istirahat untuk semua lagu 30 menit. Setelah itu lagu berikutnya yang butuh `web_music` jadi ujinya; kalau ditolak lagi, langsung istirahat lagi.
 - Berlaku juga untuk warmer dan `/extras` podcast. Lagu yang lolos `visionos` tidak berubah.
+- `visionos` selalu dicoba pertama, juga untuk video yang pernah ditolaknya: penolakan "not a bot" hanya beberapa jam, dan ingatan klien per video (disimpan ke file) dulu membuat video itu tidak pernah kembali ke `visionos`.
 
 ## Sengaja tidak dikerjakan (dan alasannya)
 

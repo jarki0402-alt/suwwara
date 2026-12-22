@@ -2,7 +2,7 @@
 # only downloads finished images (`docker compose pull`) instead of building them. Building on the VM took 3-30 minutes,
 # pushed it deep into swap, and once failed outright ("commit failed: context deadline exceeded", 2026-12-03).
 #
-# Every push to main builds all four; layers that did not change come from the Actions cache, so an untouched image
+# Every push to main builds all six; layers that did not change come from the Actions cache, so an untouched image
 # rebuilds in seconds and keeps the same content. Tags: `latest` and the commit's short sha (for rollback, see DEPLOY.md).
 # Images hold only what is in git: .env and youtube-account/ are gitignored, so they never exist in this checkout.
 name: images
@@ -54,6 +54,14 @@ jobs:
           - name: discord-bot
             context: .
             file: ./discord-bot/Dockerfile
+          # The two Rust images compile for several minutes from scratch; the gha cache (mode=max, below) keeps the
+          # compiled layers, so a push that does not touch them finishes in seconds like the others.
+          - name: innertube
+            context: ./server/innertube-service
+            file: ./server/innertube-service/Dockerfile
+          - name: bgutil-rs
+            context: ./server/bgutil-rs
+            file: ./server/bgutil-rs/Dockerfile
     steps:
       - uses: actions/checkout@v4
 

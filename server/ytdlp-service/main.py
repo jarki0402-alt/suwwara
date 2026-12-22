@@ -131,6 +131,12 @@ ACCOUNT_CLIENTS = ['web_music']
 # skipped (the anonymous order goes on to android/ios, the account waits), never risking the OOM killer.
 JS_CLIENTS = {'web_music'}
 MIN_FREE_FOR_JS_MB = 600
+# Off unless WEB_MUSIC_ENABLED=true (.env, 2026-12-22). From the VM, web_music links almost never streamed whole (E5:
+# 0/40, every one 403 at ~1.1MB with the Node bgutil server's tokens), yet each try cost a Node solve, ~390MB and ~2.9 s
+# of CPU, the load spikes of 2026-12-19/20. Off, the order is visionos then android/ios, and the backup account (whose
+# only client is web_music) is idle too. Worth turning back on with the Rust bgutil server (BGUTIL_IMAGE), whose tokens
+# made web_music stream whole in E6, once that is confirmed on the VM.
+WEB_MUSIC_ENABLED = os.environ.get('WEB_MUSIC_ENABLED', '').strip().lower() in ('1', 'true', 'yes', 'on')
 # One Node solve at a time, whatever asks for it (/resolve, /extras, a music video). Two at once on this VM (2026-12-19:
 # two `MainThread` processes at 130% CPU each, half the CPU time in swap waits) made both slow enough to pass the
 # watchdog. The backend's single resolve slot is meant to prevent that, but it is not the only caller.
@@ -211,7 +217,7 @@ def wake_pot_provider(clients) -> None:
     if took > 1:
         logger.info('bgutil-provider took %.1fs to wake up (it was swapped out)', took)
 
-def extract(video_id: str, fmt: str, clients, cookiefile=None, ydl_logger=None):
+def extract(video_id: str, fmt: str, clients, cookiefile=None, ydl_logger=None, check_link=True):
     youtube_args = {'player_client': clients} if clients else {}
     ydl_opts = {
         'format': fmt,
@@ -246,44 +252,67 @@ def extract(video_id: str, fmt: str, clients, cookiefile=None, ydl_logger=None):
             set_deadline(HUNG_AFTER_S)
     if not info or not info.get('url'):
         raise Exception("No stream URL found in extracted info")
-    if not set(clients or []) <= POT_FREE_CLIENTS and not streams_past_first_mb(info):
-        raise LinkRefused(f"{clients}: link refused (403) past its first MB, YouTube did not take its PO token")
+    if check_link and not streams_to_the_end(info):
+        raise LinkRefused(f"{clients}: link refused (403) at its end, a bad session or a token YouTube did not take")
     return info
 
 
 class LinkRefused(Exception):
     pass
 
-# A link from a client that needs a GVS PO token (web_music, android/ios) can resolve fine, play its first ~1MB, and
-# then answer 403 to everything after: YouTube did not accept the token (yt-dlp's PO Token Guide, "403 midway").
-# 2026-12-20, measured on the VM: every web_music link, with and without the backup account, 206 at byte 0 and 403 at
-# 1MB, 2MB, 4.7MB; visionos links (no token) streamed whole. Handed out, such a link plays ~30 s and dies, the backend
-# re-resolves into another one like it, and the song loops. One 1KB request past the first MB (~0.1-0.3 s, only on the
-# token clients) catches it here, so the next client gets its turn while the listener is still waiting for the start.
-STREAM_PROBE_AT = 1_048_576
+# A link can resolve fine, play its first ~1.1MB, and then answer 403 to everything after.
+#  - Token clients (web_music, android/ios): YouTube did not accept the GVS PO token (yt-dlp's PO Token Guide, "403
+#    midway"). 2026-12-20 on the VM: every web_music link 206 at byte 0, 403 at 1MB, 2MB, 4.7MB.
+#  - visionos too (E6, 2026-12-22): per session, not per link. All links of one session stream whole or all die at
+#    ~1.1MB, and about 1 session in 3 to 6 is a bad one. yt-dlp starts a new session every resolve, which is why it
+#    looked random (31-33 of 40 whole).
+# Handed out, such a link plays a minute or so and dies, the backend re-resolves, and the song loops or skips. The old
+# check asked for byte 1,048,576, which a bad link still serves (it fails from ~1.1MB); the file's last 1KB is what
+# tells them apart. One small request (~0.1-0.3 s) here, so the next session or client gets its turn while the listener
+# is still waiting for the start.
 STREAM_PROBE_TIMEOUT_S = 6
 
-def streams_past_first_mb(info) -> bool:
-    url = info['url']
-    size = info.get('filesize') or info.get('filesize_approx')
-    if not size:
-        try:
-            size = int(urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get('clen', ['0'])[0])
-        except ValueError:
-            size = 0
-    if size and size <= STREAM_PROBE_AT + 1024:
-        return True  # the whole file fits in the part that always streams
-    headers = dict(info.get('http_headers') or {})
-    headers['Range'] = f'bytes={STREAM_PROBE_AT}-{STREAM_PROBE_AT + 1023}'
+def link_size(info) -> int:
+    """Exact sizes first: an approximate one can point past the end, which answers 416 and so passes unchecked."""
+    if info.get('filesize'):
+        return int(info['filesize'])
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=STREAM_PROBE_TIMEOUT_S) as response:
+        clen = int(urllib.parse.parse_qs(urllib.parse.urlparse(info['url']).query).get('clen', ['0'])[0])
+    except ValueError:
+        clen = 0
+    return clen or int(info.get('filesize_approx') or 0)
+
+def streams_to_the_end(info) -> bool:
+    size = link_size(info)
+    if size <= 1024:
+        # No size to aim at (or a file smaller than the probe): nothing to check against, keep it.
+        return True
+    headers = dict(info.get('http_headers') or {})
+    headers['Range'] = f'bytes={size - 1024}-{size - 1}'
+    try:
+        with urllib.request.urlopen(urllib.request.Request(info['url'], headers=headers), timeout=STREAM_PROBE_TIMEOUT_S) as response:
             response.read()
         return True
     except urllib.error.HTTPError as e:
         return e.code != 403
     except Exception:
-        # A network blip says nothing about the token: keep the link rather than throw away one that may well play.
+        # A network blip says nothing about the link: keep it rather than throw away one that may well play.
         return True
+
+# A bad visionos session is fixed by another session, which yt-dlp starts on every extraction: up to this many per
+# resolve (E6: one in 3-6 sessions is bad and they sometimes come in a row; 3 gave 151/152 whole links). Only for the
+# token-free clients: a token client's 403 is its token, which another session does not change.
+SESSIONS_PER_TOKEN_FREE_CLIENT = 3
+
+def extract_whole(video_id: str, fmt: str, clients):
+    tries = SESSIONS_PER_TOKEN_FREE_CLIENT if set(clients or []) <= POT_FREE_CLIENTS else 1
+    for n in range(tries):
+        try:
+            return extract(video_id, fmt, clients)
+        except LinkRefused:
+            if n == tries - 1:
+                raise
+            logger.info(f"{video_id}: {clients} link refused at its end (a bad session), trying a fresh session")
 
 
 # ---- Why YouTube said no, and the backup account ----------------------------------------------------------------
@@ -459,6 +488,8 @@ _web_music_refused: dict[str, float] = {}
 _web_music_rest_until = 0.0
 
 def web_music_usable(video_id: str) -> bool:
+    if not WEB_MUSIC_ENABLED:
+        return False
     now = time.time()
     with _account_lock:
         if now < _web_music_rest_until:
@@ -504,6 +535,11 @@ def note_forbidden(video_id: str, kind: str) -> bool:
         last_way = _last_way.get(video_id, '')
         if last_way == 'account':
             _account_first_videos.pop(video_id, None)
+    if last_way == 'innertube':
+        # Its link passed the end check and still died: yt-dlp's own order takes this video for a while.
+        logger.warning(f"{video_id} ({kind}): its innertube link was refused while streaming (403), yt-dlp resolves it for {INNERTUBE_SKIP_S}s")
+        skip_innertube_for(video_id)
+        return True
     if last_way == 'account' or JS_CLIENTS.intersection(last_way.split('+')):
         if last_way == 'account':
             mark_state_dirty()
@@ -592,13 +628,89 @@ def extract_with_account(video_id: str, fmt: str, cookiefile: str):
         _account['no_audio_streak'] = 0
     return info
 
-def resolve_info(video_id: str, fmt: str, kind: str, background: bool = False, forbidden: bool = False):
+# ---- innertube: the Rust fast path in front of yt-dlp (INNERTUBE_ENABLED, 2026-12-22) ------------------------------
+#
+# server/innertube-service: innertube-rs with the visionos client only, one session kept while its links stream to the
+# end, a fresh one when they do not. E6 from a home IP: ~0.4 s and ~7 ms of CPU per song (yt-dlp: 1.2 s, ~240 ms), 151
+# of 152 links whole, ~5MB of RAM. It does only what visionos does (no account, no age-restricted videos, audio m4a
+# only), so anything it cannot do, or does wrong, falls back to yt-dlp below exactly as before.
+INNERTUBE_ENABLED = os.environ.get('INNERTUBE_ENABLED', '').strip().lower() in ('1', 'true', 'yes', 'on')
+INNERTUBE_URL = os.environ.get('INNERTUBE_URL', 'http://innertube:8080')
+# The service caps a resolve at ~20 s; a little more here so its own answer, not ours, says what happened.
+INNERTUBE_TIMEOUT_S = 25
+# Down (not running, crashed, not yet pulled): yt-dlp only for a minute, rather than a failed connect on every song.
+INNERTUBE_DOWN_SKIP_S = 60
+_innertube_down_until = 0.0
+# Videos innertube could not play, or whose innertube link died while streaming (note_forbidden): yt-dlp only for a
+# while. Bounded like the other per-video maps.
+INNERTUBE_SKIP_S = 6 * 60 * 60
+MAX_INNERTUBE_SKIPPED = 500
+_innertube_skipped: dict[str, float] = {}
+
+def innertube_usable(video_id: str) -> bool:
+    if not INNERTUBE_ENABLED or time.time() < _innertube_down_until:
+        return False
+    with _account_lock:
+        until = _innertube_skipped.get(video_id)
+        if until is not None and until <= time.time():
+            _innertube_skipped.pop(video_id, None)
+            return True
+        return until is None
+
+def skip_innertube_for(video_id: str) -> None:
+    with _account_lock:
+        _innertube_skipped.pop(video_id, None)
+        _innertube_skipped[video_id] = time.time() + INNERTUBE_SKIP_S
+        while len(_innertube_skipped) > MAX_INNERTUBE_SKIPPED:
+            _innertube_skipped.pop(next(iter(_innertube_skipped)))
+
+def resolve_with_innertube(video_id: str, quality: str):
+    """An info dict shaped like yt-dlp's (the fields resolve_one reads), or None: yt-dlp then resolves as before."""
+    global _innertube_down_until
+    body = json.dumps({'video_id': video_id, 'quality': 'low' if quality == 'low' else 'high'}).encode()
+    request = urllib.request.Request(f'{INNERTUBE_URL}/resolve', data=body, headers={'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(request, timeout=INNERTUBE_TIMEOUT_S) as response:
+            data = json.loads(response.read())
+    except urllib.error.HTTPError as e:
+        try:
+            detail = json.loads(e.read())
+        except Exception:
+            detail = {}
+        reason = detail.get('reason') or str(e.code)
+        # The video itself (age-restricted, private, no m4a): yt-dlp is asked, and innertube is not, for a while.
+        # A bad run of sessions or a timeout says nothing about the video: just this once.
+        if reason in ('unplayable', 'no-m4a'):
+            skip_innertube_for(video_id)
+        logger.info(f"{video_id}: innertube {reason} ({str(detail.get('message') or '')[:160]}), yt-dlp resolves it")
+        return None
+    except Exception as e:
+        _innertube_down_until = time.time() + INNERTUBE_DOWN_SKIP_S
+        logger.warning(f"innertube did not answer ({str(e)[:160]}), yt-dlp only for {INNERTUBE_DOWN_SKIP_S}s")
+        return None
+    if not isinstance(data, dict) or not data.get('url'):
+        return None
+    return {
+        'url': data['url'],
+        'http_headers': data.get('httpHeaders') or {},
+        'format_id': data.get('formatId'),
+        'duration': data.get('duration'),
+        'ext': data.get('ext') or 'm4a',
+    }
+
+def resolve_info(video_id: str, fmt: str, kind: str, background: bool = False, forbidden: bool = False, quality: str = 'high'):
     """(info, via_account, way). Raises Refused when YouTube said no in a way the backend should remember.
 
     background: the server's own warming (resolveWarmer.ts), which nobody is waiting on: never spends the account.
     forbidden: the last link streamed 403, so this resolve goes the other way from the one that link came from
     (note_forbidden). Before, a 403 only ever got another link the same way (2026-12-20, 5pJYJwfTkQ8 looping all night)."""
     skip_account_first = forbidden and not background and note_forbidden(video_id, kind)
+    # The warmer's songs too: at ~7 ms of CPU a song it is the cheapest way to have them ready.
+    if kind == 'audio' and innertube_usable(video_id):
+        info = resolve_with_innertube(video_id, quality)
+        if info:
+            note_anonymous_ok()
+            return info, False, 'innertube'
     # The account's only client is web_music: while web_music is kept away (note_web_music_403), so is the account.
     cookiefile = None if background or not web_music_usable(video_id) else account_cookiefile()
     if cookiefile:
@@ -624,7 +736,7 @@ def resolve_info(video_id: str, fmt: str, kind: str, background: bool = False, f
     for position, attempt in enumerate(order):
         clients = CLIENT_ATTEMPTS[attempt]
         try:
-            info = extract(video_id, fmt, clients)
+            info = extract_whole(video_id, fmt, clients)
             remember_client(video_id, attempt)
             note_anonymous_ok()
             return info, False, '+'.join(clients)
@@ -708,7 +820,7 @@ def resolve_one(req: ResolveRequest):
     with _state_lock:
         _inflight[token] = time.time() + HUNG_AFTER_S
     try:
-        info, via_account, way = resolve_info(req.video_id, fmt, req.kind, req.background, req.forbidden)
+        info, via_account, way = resolve_info(req.video_id, fmt, req.kind, req.background, req.forbidden, req.quality)
         # The warmer's links too: they are cached and handed to listeners like any other (resolveWarmer.ts).
         remember_last_way(req.video_id, way)
 
@@ -773,6 +885,8 @@ def account_status():
         'needsAccount': now_first,
         'usedLastHour': used_last_hour,
         'perHour': ACCOUNT_PER_HOUR,
+        # The account's only client is web_music: with it off (WEB_MUSIC_ENABLED) the account is never asked.
+        'webMusicEnabled': WEB_MUSIC_ENABLED,
     }
 
 
@@ -850,6 +964,8 @@ def _state_saver() -> None:
 
 load_state()
 threading.Thread(target=_state_saver, daemon=True).start()
+logger.info('web_music (and the backup account): %s. innertube fast path: %s.',
+            'on' if WEB_MUSIC_ENABLED else 'off (WEB_MUSIC_ENABLED)', f'on ({INNERTUBE_URL})' if INNERTUBE_ENABLED else 'off (INNERTUBE_ENABLED)')
 
 
 # ---- Podcast episodes: chapters + transcript -------------------------------------------------------------------
@@ -910,7 +1026,8 @@ def episode_extras(req: ExtrasRequest):
         order = attempts_to_try(req.video_id)
         for position, attempt in enumerate(order):
             try:
-                info = extract(req.video_id, format_selector('low', 'audio'), CLIENT_ATTEMPTS[attempt])
+                # Only chapters and captions are read from it, never the audio link: no link check.
+                info = extract(req.video_id, format_selector('low', 'audio'), CLIENT_ATTEMPTS[attempt], check_link=False)
                 break
             except Exception:
                 if position == len(order) - 1:

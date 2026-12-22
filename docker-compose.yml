@@ -23,6 +23,37 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     volumes:
       - suwwara-postgres-data:/var/lib/postgresql/data
+    # Sized for this app, not for a database server (experiment E2, 2026-12-22): ~10MB less RAM in every phase, no
+    # measurable change in query time. Most of it is shared_buffers: the default 128MB slowly fills with the whole
+    # ~30MB database, which the OS page cache holds anyway. max_connections stays above the backend's pool (max: 5 in
+    # server/src/db/client.ts) plus pg_dump and a psql; raise both together. Nothing here touches the data volume:
+    # removing `command:` and `up -d postgres` puts the defaults back.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=16MB
+      - -c
+      - max_connections=12
+      - -c
+      - work_mem=2MB
+      - -c
+      - maintenance_work_mem=16MB
+      - -c
+      - temp_buffers=2MB
+      - -c
+      - jit=off
+      - -c
+      - autovacuum_max_workers=1
+      - -c
+      - max_worker_processes=2
+      - -c
+      - max_parallel_workers=0
+      - -c
+      - max_parallel_workers_per_gather=0
+      - -c
+      - max_parallel_maintenance_workers=0
+      - -c
+      - max_logical_replication_workers=0
     # No `ports:` on purpose — only reachable from other containers on this
     # compose network (i.e. only `backend`), never exposed to the host or the
     # public internet. See the Suwwara architecture blueprint for why this
@@ -96,6 +127,13 @@ services:
     restart: unless-stopped
     depends_on:
       - bgutil-provider
+    environment:
+      # Off by default: from this VM web_music links almost never streamed whole, yet every try ran Node (~390MB) and
+      # the backup account rides on it too. See WEB_MUSIC_ENABLED in main.py.
+      - WEB_MUSIC_ENABLED=${WEB_MUSIC_ENABLED:-false}
+      # The Rust fast path (the innertube service below) asked before yt-dlp for songs. Off by default until it has
+      # proved itself on the VM's IP; off or failing, everything resolves through yt-dlp exactly as before.
+      - INNERTUBE_ENABLED=${INNERTUBE_ENABLED:-false}
     sysctls:
       net.ipv6.conf.all.disable_ipv6: 1
     volumes:
@@ -109,14 +147,30 @@ services:
 
   bgutil-provider:
     logging: *default-logging
-    # Pinned, and to the same version as the pip plugin in server/ytdlp-service/requirements.txt: a stale `latest` here
-    # (1.3.2 against plugin 2.0.2) silently disabled PO tokens, YouTube then served only its 360p video+audio file, and
-    # every "audio" stream was really a video, ~2.5x the bytes and one Chrome on Android pauses in the background.
-    # Bump both together.
-    image: brainicism/bgutil-ytdlp-pot-provider:2.0.2
+    # The PO token server, one of two images, picked with BGUTIL_IMAGE in .env:
+    #  - empty (default): the Node server, brainicism/bgutil-ytdlp-pot-provider:2.0.2, ~160MB idle, 230-270MB minting.
+    #  - ghcr.io/jarki0402-alt/suwwara-bgutil-rs:latest: the Rust server (server/bgutil-rs), ~5MB idle, 45-70MB minting,
+    #    and in E6 the only one whose tokens made web_music stream whole. Both answer on 4416 with the same API.
+    # ytdlp-service carries the Rust server's plugin (server/ytdlp-service/plugins), which talks to both. Pinned: a stale
+    # `latest` Node server (1.3.2 against plugin 2.0.2) once silently disabled PO tokens, YouTube then served only its
+    # 360p video+audio file, and every "audio" stream was really a video (2026-11). Bump plugin and server together.
+    image: ${BGUTIL_IMAGE:-brainicism/bgutil-ytdlp-pot-provider:2.0.2}
     restart: unless-stopped
     # By default, the provider runs on port 4416 inside the container.
     # No need to publish ports to the host; the backend accesses it internally.
+
+  innertube:
+    logging: *default-logging
+    # The Rust fast path for songs (server/innertube-service): ytdlp-service asks it first when INNERTUBE_ENABLED=true.
+    # ~5MB of RAM whether used or not, so it simply always runs; the switch lives in ytdlp-service. Never published.
+    image: ghcr.io/jarki0402-alt/suwwara-innertube:${SUWWARA_TAG:-latest}
+    build:
+      context: ./server/innertube-service
+    restart: unless-stopped
+    sysctls:
+      # googlevideo links are locked to the IP that asked for them: ask and stream over IPv4 only, like ytdlp-service
+      # and the backend, or a link fetched over IPv6 would be refused when the backend streams it over IPv4.
+      net.ipv6.conf.all.disable_ipv6: 1
 
   frontend:
     logging: *default-logging

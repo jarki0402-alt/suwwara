@@ -461,6 +461,33 @@ Pembuka (nama bulan besar) → total menit (angka menghitung naik) + jumlah puta
 - Hanya `LandingPage.tsx` + `AuthScreens.module.css` (kelas `.landing`); layar ganti sandi tidak berubah. Server tidak terpengaruh.
 - Revisi 2026-12-20: logo = ikon aplikasi (ungu); tiga kartu fitur dihapus; kartu login "ala kaca" tanpa blur; set bola kedua hanya ada saat pergantian warna; mode ringan untuk HP lemah (satu palet, tanpa bintik).
 
+## Rencana detail: Resolve lebih ringan dari eksperimen Rust (disetujui 2026-12-22)
+
+Dasar: eksperimen E1–E6 di worktree `experiment/rust` (`~/Documents/vibe/suwwara-rust/experiments/*/RESULTS.md`). Semua diukur dari IP rumah, jadi angka sukses di VM bisa lebih rendah; semua bagian baru punya jalan balik ke perilaku lama.
+
+**Temuan yang menggerakkan rencana ini**
+- Link `visionos` gagal per *sesi*: semua link dari satu sesi baik, atau semuanya 403 mulai ±1,1MB (±70 dtk lagu). Sekitar 1 dari 3–6 sesi jelek. Cek "lewat 1MB" yang ada tetap lolos untuk link jelek; yang menangkapnya adalah cek 1KB terakhir. `visionos` saat ini tidak dicek sama sekali.
+- `web_music` di VM praktis tidak pernah memberi link utuh (E5: 0/40), tapi tiap percobaannya menyalakan Node ±390MB dan ±2,9 dtk CPU.
+- bgutil versi Rust (0.8.1): 4,7MB diam vs 160MB, 45–70MB saat membuat token vs 230–270MB, CPU ±15x lebih kecil. Tokennya membuat `web_music` utuh 12/12 (Node: 0/12).
+- `innertube-rs` klien VISIONOS: ±100ms, ±7ms CPU, ±5MB, dan dengan cek ujung + sesi baru 151/152 link utuh.
+
+**Tahap 1 (langsung aktif)**
+1. Cek 1KB terakhir untuk setiap link dari yt-dlp, `visionos` juga (menggantikan cek 1MB). `visionos` yang linknya 403 di ujung dicoba lagi dengan sesi baru, maksimal 3 sesi, baru pindah ke klien berikutnya.
+2. `web_music` (dan akun cadangan, yang hanya memakai `web_music`) mati secara bawaan: `WEB_MUSIC_ENABLED=true` di `.env` menyalakannya lagi. Urutan menjadi `visionos` → android/ios.
+3. Postgres hemat: `shared_buffers=16MB`, `max_connections=12`, `work_mem=2MB`, `maintenance_work_mem=16MB`, `temp_buffers=2MB`, `jit=off`, 1 autovacuum worker, tanpa worker paralel (E2: hemat ±10MB, tanpa penurunan kecepatan). Backend menutup koneksi Postgres yang diam 60 dtk (`idle_timeout`).
+
+**Tahap 1,5 (disiapkan, dinyalakan lewat `.env`)**
+4. bgutil versi Rust sebagai image sendiri (`suwwara-bgutil-rs`, dibangun di CI). Dipilih dengan `BGUTIL_IMAGE` di `.env`; bawaan tetap bgutil Node 2.0.2. Plugin di `ytdlp-service` diganti ke plugin rilis Rust 0.8.1 (bekerja dengan kedua server; plugin 2.0.2 menolak server Rust karena nomor versinya). Aturan #6 CLAUDE.md diperbarui.
+
+**Tahap 2 kecil (disiapkan, dinyalakan lewat `.env`)**
+5. Service baru `innertube` (Rust, `innertube-rs`, klien VISIONOS saja, ±5MB): satu sesi disimpan dan dipakai ulang selama linknya lolos cek ujung, diganti kalau 403 (maksimal 3 sesi per lagu). Hanya audio m4a. `ytdlp-service` memanggilnya lebih dulu kalau `INNERTUBE_ENABLED=true`. Kalau gagal, ditolak, lambat (timeout), atau linknya 403 saat diputar, lagu itu kembali ke yt-dlp seperti sekarang. Video musik dan podcast tetap lewat yt-dlp.
+
+**Tidak berubah:** backend (selain `idle_timeout`), satu slot resolve (`PriorityLimiter(1)`), batas waktu 130 dtk, aplikasi.
+
+**Perkiraan:** RAM saat diam ±250–310MB → ±150MB (dengan bgutil Rust). Saat sibuk ±770–800MB → ±270–300MB (tanpa Node `web_music`). Resolve dengan `innertube` ±240ms CPU → ±7ms.
+
+**Cara menyalakan di VM:** deploy (Tahap 1 aktif), putar beberapa lagu, lalu `BGUTIL_IMAGE` (bgutil Rust), lalu `INNERTUBE_ENABLED=true`, dengan jeda beberapa jam di antaranya.
+
 ## Sengaja tidak dikerjakan (dan alasannya)
 
 Dicatat supaya tidak dibahas ulang dari nol.

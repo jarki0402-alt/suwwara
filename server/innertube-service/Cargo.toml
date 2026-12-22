@@ -1,0 +1,26 @@
+[package]
+name = "innertube-service"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The fast first path for audio links, in front of ytdlp-service. Built on E6's `innertube-VISIONOS-light`
+# (suwwara-rust/experiments/E6-innertube/RESULTS.md): VISIONOS client, Session only, no player JS.
+[dependencies]
+# Pinned exactly: a one-person crate that changes its API every few weeks, and VISIONOS's client context inside it
+# is what makes the links work. Bump only after re-running E6's 40-id test.
+innertube-rs = "=0.14.1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+# Same major as innertube-rs's own reqwest, so the end check shares its TLS stack instead of linking a second one.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio = { version = "1", features = ["macros", "rt", "net", "time", "sync", "signal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+# A panic takes the process down and compose restarts it; the Python side falls back to yt-dlp meanwhile.
+panic = "abort"

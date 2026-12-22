@@ -361,6 +361,7 @@ git pull                                                  # docker-compose.yml, 
 # Satu per satu: tiga unduhan sekaligus membuat VM 1GB sibuk mengekstrak dan ghcr.io sempat timeout (2026-12-03).
 # Gagal/timeout? Ulangi baris itu saja. Jangan lanjut ke `up` sebelum ketiganya "Pulled".
 docker compose pull backend && docker compose pull frontend && docker compose pull ytdlp-service
+docker compose pull innertube && docker compose pull bgutil-provider   # kecil; bgutil-provider = image pilihan BGUTIL_IMAGE
 docker compose up -d --no-build                           # --no-build: image belum ada = gagal, bukan build diam-diam di VM
 docker compose --profile discord pull discord-bot && docker compose --profile discord up -d --no-deps --no-build discord-bot   # bila bot dipakai
 docker compose ps && docker compose logs --tail=20 backend
@@ -370,6 +371,16 @@ docker image prune -f                                     # buang image lama tan
 **Jangan pakai `--build` di VM, dan selalu `--no-build`** (tanpa itu, `up -d` yang tidak menemukan image, misalnya karena pull timeout, membangunnya sendiri di VM). `build:` di compose tetap ada untuk laptop: `docker compose up -d --build` di Mac jalan seperti biasa.
 
 **Pertama kali saja**: paket image baru di ghcr.io bisa berstatus *Private* walau repo publik, dan `docker compose pull` di VM lalu gagal `unauthorized`/`denied`. Buka GitHub → profil jarki0402-alt → **Packages** → tiap `suwwara-*` → **Package settings** → **Change visibility** → **Public**. Isinya hanya kode yang memang sudah publik di repo (`.env` dan `youtube-account/` tidak pernah ada di GitHub).
+
+**Saklar resolve (2026-12-22, PRD "Resolve lebih ringan dari eksperimen Rust")**: tiga baris di `.env` VM, masing-masing bisa dibalik kapan saja tanpa build:
+
+| Baris `.env` | Bawaan | Isi untuk menyalakan | Lalu jalankan |
+|---|---|---|---|
+| `BGUTIL_IMAGE` | kosong (bgutil Node, ±160MB) | `ghcr.io/jarki0402-alt/suwwara-bgutil-rs:latest` (bgutil Rust, ±5MB) | `docker compose pull bgutil-provider && docker compose up -d --no-build bgutil-provider` |
+| `WEB_MUSIC_ENABLED` | `false` | `true` (sebaiknya hanya bersama bgutil Rust: dengan bgutil Node linknya putus di ±1,1MB) | `docker compose up -d --no-build ytdlp-service` |
+| `INNERTUBE_ENABLED` | `false` | `true` (jalur cepat Rust, gagal = otomatis yt-dlp) | `docker compose up -d --no-build ytdlp-service` |
+
+Urutan yang disarankan: bgutil Rust + `WEB_MUSIC_ENABLED=true` dulu (cadangan saat `visionos` menolak; android/ios sudah tidak memberi format apa pun di yt-dlp 2026.12), putar beberapa lagu, beberapa jam kemudian `INNERTUBE_ENABLED=true`. Cek: `docker compose logs ytdlp-service | grep -E "innertube|web_music|fresh session"`, dan `docker stats --no-stream`. Kembali ke semula = kosongkan/`false` lagi lalu perintah yang sama.
 
 **Perbarui yt-dlp**: sejak 2026-12-20 GitHub membangun ulang `ytdlp-service` tanpa cache **setiap Senin 02:00 WIB** (hanya image itu, aplikasi di HP tidak ikut ter-update). VM tidak memasangnya sendiri; cukup sesekali (atau saat banyak lagu gagal) jalankan di VM `docker compose pull ytdlp-service && docker compose up -d --no-build ytdlp-service`. Butuh yang lebih baru sebelum Senin (YouTube berubah, resolve mulai gagal): GitHub → Actions → **images** → **Run workflow**, centang "Bangun ulang ytdlp-service tanpa cache", tunggu hijau, lalu perintah VM yang sama. Cek versi: `docker compose exec ytdlp-service python -c "import yt_dlp;print(yt_dlp.version.__version__)"`.
 

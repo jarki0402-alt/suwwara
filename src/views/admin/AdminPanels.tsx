@@ -31,6 +31,10 @@ const secondsAgo = (epochSec: number | null) => {
 // The backup account only steps in after YouTube refuses an anonymous resolve: "dipakai 0 kali" is the healthy normal.
 function AccountStat({ account }: { account: OverviewData['resolve']['account'] }) {
   if (!account) return <Stat icon="users" label="Akun YouTube cadangan" value="Tidak terbaca" sub="ytdlp-service tidak menjawab" />;
+  // Before the cookie states: with web_music off the account is never asked, so "Cookies kedaluwarsa" would be a false
+  // alarm. Strictly false, not falsy: an older ytdlp-service (mid-deploy) does not send the field at all.
+  if (account.webMusicEnabled === false)
+    return <Stat icon="users" label="Akun YouTube cadangan" value="Tidak dipakai" sub="web_music dimatikan (WEB_MUSIC_ENABLED di .env)" />;
   if (!account.configured) return <Stat icon="users" label="Akun YouTube cadangan" value="Belum dipasang" sub="lagu yang ditolak YouTube dilewati" />;
   // Before "resting": dead cookies never come back on their own, only a new export does (DEPLOY.md §15).
   if (account.cookiesDead)

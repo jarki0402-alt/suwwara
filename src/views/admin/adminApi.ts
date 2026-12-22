@@ -338,4 +338,6 @@ export interface YoutubeAccount {
   perHour?: number;
   /** YouTube logged the cookies out: export them again (DEPLOY.md §15). */
   cookiesDead?: boolean;
+  /** False: web_music is off (WEB_MUSIC_ENABLED), so the account is never asked, whatever state its cookies are in. */
+  webMusicEnabled?: boolean;
 }

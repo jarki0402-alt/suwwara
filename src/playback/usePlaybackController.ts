@@ -11,7 +11,7 @@ import { remotePlayhead, remoteSeek, remoteSetPlaying, remoteTogglePlay } from '
 import { isEpisode } from '../podcast/episodeRegistry';
 import { continueWithEpisode, playEpisode, songToEpisode, upNextFor } from '../podcast/playEpisode';
 import { resumePositionFor, usePodcastStore } from '../podcast/podcastStore';
-import { applyResumePoint, clearResumePoint, consumeHold } from '../connect/sessionHold';
+import { applyResumePoint, clearResumePoint, consumeHold, setResumePoint } from '../connect/sessionHold';
 import { sendJamIntent } from '../jam/jamClient';
 import { canSyncToRoom, catchUpTarget, isLoadStillCurrent } from '../jam/jamPlaybackGuards';
 import { reportPlayback } from '../diagnostics/playbackReports';
@@ -146,6 +146,16 @@ export function usePlaybackController() {
   // The one song id that has already had its quiet automatic retry (see the error effect).
   const retriedSongIdRef = useRef<string | null>(null);
   const retryPendingRef = useRef(false);
+  // The person paused this song (app, lock screen, keyboard) and hasn't asked to play since. A failure reported then is
+  // not a song that broke while playing: iOS drops the media of an app paused in the background, and the element
+  // reports an error when the app comes back. Treated like one (a retry with autoplay, then a skip to the next song),
+  // it started music nobody asked for. Not set by pauses the person didn't make (Android's system pause, Bluetooth).
+  // Holds where the song was at that pause: once iOS has let go of the media the element may read 0 again.
+  const userPausedAtRef = useRef<number | null>(null);
+  // Another song chosen is a wish to hear it: its own failures get the usual retry and skip.
+  useEffect(() => {
+    userPausedAtRef.current = null;
+  }, [currentSong?.id]);
   // The song the server says YouTube will not let play here (private, removed, age-restricted without the backup
   // account): no retry, no "Coba lagi", no background retry loop, just the next song.
   const unplayableSongIdRef = useRef<string | null>(null);
@@ -489,6 +499,20 @@ export function usePlaybackController() {
   useEffect(() => {
     if (!playerError || !currentSong || recoveryRef.current) return;
     const songToRetry = currentSong;
+    // Paused by the person: nothing plays and the queue stays. The song is set up to load again on the next play, from
+    // where it stopped, the way last session's song waits on open (deferStart).
+    if (userPausedAtRef.current !== null && jamRole === 'solo' && !remoteRef && audioEngine.getCurrentSong()?.id === songToRetry.id) {
+      const positionSec = userPausedAtRef.current;
+      reportPlayback('error_while_paused', `${playerError} · ${Math.round(positionSec)} dtk · ${songToRetry.name}`, true);
+      audioEngine.deferStart(() => {
+        setResumePoint(songToRetry.id, positionSec);
+        return audioEngine
+          .loadTrack(songToRetry, { dataSaver: useSettingsStore.getState().dataSaver || autoDataSaverTracksRemainingRef.current > 0, autoplay: true })
+          .then(() => applyResumePoint(songToRetry.id));
+      });
+      setPlaybackStatus({ isPlaying: false, isBuffering: false, error: null });
+      return;
+    }
     // That stale copy: just after an error skip, for another song than the skipped one, while the engine itself reports
     // no error for this song. Honoured once and only for 2 s: a real failure of the new song either comes from the
     // engine (its own error, for this song) or is a load timeout, which takes far longer.
@@ -701,6 +725,7 @@ export function usePlaybackController() {
     });
     // A successful load resets the failure streak — only *consecutive* failures should count.
     if (engineState.status === 'playing') {
+      userPausedAtRef.current = null;
       consecutiveErrorsRef.current = 0;
       retriedSongIdRef.current = null;
       stopBackgroundRecovery();
@@ -912,6 +937,7 @@ export function usePlaybackController() {
 
   const handlePlay = useCallback(() => {
     stopBackgroundRecovery();
+    userPausedAtRef.current = null;
     if (remoteRef) return remoteSetPlaying(true);
     if (jamRole !== 'solo' && jamRoomId) {
       void sendJamIntent(jamRoomId, jamClientId, 'play');
@@ -923,6 +949,7 @@ export function usePlaybackController() {
   }, [setPlaybackStatus, jamRole, jamRoomId, jamClientId, remoteRef, stopBackgroundRecovery]);
   const handlePause = useCallback(() => {
     stopBackgroundRecovery();
+    userPausedAtRef.current = audioEngine.getCurrentTime();
     if (remoteRef) return remoteSetPlaying(false);
     if (jamRole !== 'solo' && jamRoomId) {
       void sendJamIntent(jamRoomId, jamClientId, 'pause');
@@ -932,6 +959,8 @@ export function usePlaybackController() {
   }, [jamRole, jamRoomId, jamClientId, remoteRef, stopBackgroundRecovery]);
   const handleTogglePlay = useCallback(() => {
     stopBackgroundRecovery();
+    const status = audioEngine.getSnapshot().status;
+    userPausedAtRef.current = status === 'playing' || status === 'loading' ? audioEngine.getCurrentTime() : null;
     if (remoteRef) return remoteTogglePlay();
     if (jamRole !== 'solo' && jamRoomId) {
       void sendJamIntent(jamRoomId, jamClientId, 'toggle-play');
@@ -1022,8 +1051,9 @@ export function usePlaybackController() {
     // single track change was exactly the "gak sinkron" the icon-mismatch reports were
     // about — treating loading as playing here is what a native player's lock-screen
     // widget does too, since intent and the button state are what matters, not the raw
-    // buffer status other UI (the spinner) still keys off of unmodified.
-    isPlaying: engineState.status === 'playing' || engineState.status === 'loading',
+    // buffer status other UI (the spinner) still keys off of unmodified. A load that stalls is the exception, see
+    // STUCK_LOADING_MS in useMediaSession.
+    status: engineState.status,
     onPlay: handlePlay,
     onPause: handlePause,
     onNext: handleNext,

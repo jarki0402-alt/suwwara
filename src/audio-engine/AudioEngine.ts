@@ -1245,6 +1245,7 @@ class AudioEngine {
 
     const usePreload = this.hasUsablePreload(song, dataSaver, incomingElement);
     const networkUrl = resolveAudioUrl(song.id, dataSaver);
+    if (isIOS) incomingElement.muted = false; // muted while it only held the next track (preloadNextTrack)
     if (usePreload) {
       // Already preloaded natively by preloadNextTrack!
       beginTrace(song, dataSaver ? 'low' : 'high', incomingElement, true);
@@ -1357,6 +1358,11 @@ class AudioEngine {
     this.preloadedUrl = preloadUrl;
     this.preloaded = { songId: song.id, dataSaver };
     const oldSrc = inactiveElement.src;
+    // iOS picks the lock screen's element among every unmuted one holding a song (HTMLMediaElement's
+    // strongestCandidateSession; being the one playing doesn't count), so a paused next track could win it: the card
+    // then showed ▶ over music that was playing, and the first tap only "un-paused" the wrong element. Muted, WebKit
+    // never considers it (canShowControlsManager); every path that plays it unmutes it first.
+    if (isIOS) inactiveElement.muted = true;
     inactiveElement.src = preloadUrl;
     inactiveElement.load();
     if (oldSrc.startsWith('blob:')) URL.revokeObjectURL(oldSrc);

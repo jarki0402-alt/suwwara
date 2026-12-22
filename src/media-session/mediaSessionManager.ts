@@ -62,8 +62,16 @@ if (!isIOS) {
   HANDLED_ACTIONS.push('seekto');
 }
 
-export function bindMediaSessionHandlers(handlers: MediaSessionHandlers): () => void {
-  if (!isSupported()) return () => {};
+/**
+ * Registers the lock-screen actions. Safe and cheap to call again with the same handlers, and it has to be: WebKit
+ * only turns an action into a lock-screen button while a media element exists on the page (its RemoteCommandListener
+ * is created with the first one, NowPlayingManager::addSupportedCommand drops anything registered before that). This
+ * app registers on start, before AudioEngine has made its <audio> elements, so on iPhone ⏮⏭ stayed grey for good
+ * while play/pause (always on by default) worked. useMediaSession calls this again once a song is actually sounding.
+ * Never cleared in between: a null-then-set pair is a window in which the OS can read "no next track".
+ */
+export function registerMediaSessionHandlers(handlers: MediaSessionHandlers): void {
+  if (!isSupported()) return;
 
   const actionHandlerMap: Partial<Record<MediaSessionAction, MediaSessionActionHandler>> = {
     play: () => handlers.onPlay(),
@@ -88,14 +96,15 @@ export function bindMediaSessionHandlers(handlers: MediaSessionHandlers): () => 
       // Individual action support is uneven across browsers (esp. older iOS Safari) — skip and continue.
     }
   }
+}
 
-  return () => {
-    for (const action of HANDLED_ACTIONS) {
-      try {
-        navigator.mediaSession.setActionHandler(action, null);
-      } catch {
-        // ignore
-      }
+export function clearMediaSessionHandlers(): void {
+  if (!isSupported()) return;
+  for (const action of HANDLED_ACTIONS) {
+    try {
+      navigator.mediaSession.setActionHandler(action, null);
+    } catch {
+      // ignore
     }
-  };
+  }
 }

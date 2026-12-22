@@ -522,6 +522,7 @@ const REPORT_LABELS: Record<string, string> = {
   system_pause: 'Dijeda oleh sistem',
   system_pause_recovered: 'Dijeda sistem, lanjut lagi',
   system_pause_stopped: 'Dijeda sistem, lagu berhenti',
+  error_while_paused: 'Error saat dijeda, menunggu diputar lagi',
   background_retry: 'Gagal di background, terus dicoba',
   background_recovered: 'Pulih di background',
   background_failed: 'Masih gagal saat app dibuka',

@@ -25,6 +25,17 @@ Aplikasi sudah punya alur inti lengkap: cari lagu → putar → antrean/shuffle/
 - **Containerized**: `Dockerfile` (frontend, nginx:alpine, ~69MB) + `server/Dockerfile` (backend, node:22-alpine + python3/yt-dlp, ~299MB) + `docker-compose.yml`. Diverifikasi end-to-end (build, health check, search, resolve+stream audio asli lewat yt-dlp di dalam container, render UI lewat browser) — lihat entri di bawah.
 - **Tema terang/gelap manual**: bisa dipilih di Pengaturan (Sistem/Terang/Gelap), bukan cuma ikut `prefers-color-scheme` OS. Lihat `useThemeSync`, `theme.css`, `settingsStore.ts`.
 
+## Perubahan terbaru · 2026-12-22 (Bot Discord: ffmpeg ramping, suara tersendat)
+
+Keluhan: suara bot kadang tersendat ±1 detik lalu lanjut. Di VM, ffmpeg bot melonjak ke 23–58% satu inti tiap ±16 detik dan diam di antaranya (rata-rata ±3%); terulang di lokal dengan CPU dibatasi 0,5 (35–42%, satu kali Node tertahan 318 ms). Sebabnya: Node mengambil hasil ffmpeg dari pipa dalam gumpalan 64KB (8–16 dtk Opus), dan ffmpeg mengisi ulang tiap gumpalan sekaligus. Hanya kode bot (`discord-bot/`) yang berubah.
+- **ffmpeg dibangun sendiri** ([Dockerfile](./discord-bot/Dockerfile), tahap `ffmpeg`, 9.1 dengan checksum): hanya pipa masuk/keluar, demuxer mov/matroska/ogg, dekoder AAC/Opus/Vorbis, libopus, muxer Ogg, tanpa protokol jaringan. Biner 3,1MB, hanya butuh libopus. Diukur dengan alat uji yang memutar lagu lewat `openAudioPipe` asli dan membaca satu paket tiap 20 ms seperti Discord (CPU 0,5, lagu belum di cache, 3 lagu): RAM ffmpeg 44–45MB → 5,4–5,6MB, lagu mulai bunyi 595–898 ms → 194–282 ms, CPU ffmpeg rata-rata 3,6–4,1% → 2,7–3,4%, image 510MB → 349MB, 0 paket kosong. m4a, webm Opus, dan webm Vorbis dites terbaca.
+- **`-compression_level 5`** (libopus bawaan 10): CPU encode −10–20%, tidak terdengar di kanal suara 64–96 kbps.
+- **ffmpeg berprioritas rendah** (`setPriority` nice 10, jalan walau container tanpa capability): kalau berebut CPU, Node pengirim paket didahulukan. Manfaatnya tidak bisa dibuktikan di lokal (pembatas CPU Docker per 100 ms lebih dominan), jadi dibuktikan di VM lewat log berikut.
+- **Detektor tersendat** ([stallWatch.ts](./discord-bot/src/player/stallWatch.ts)): selama ada lagu yang bunyi, setiap kali proses bot tertahan ≥200 ms muncul `proses bot tertahan N ms saat memutar` di `docker compose logs discord-bot`. Tersendat tanpa baris itu berarti penyebabnya jaringan/Discord. Timer hanya hidup selama ada pemutar.
+- Dicoba dan **dibuang**: `-readrate 1.5` meratakan kerja ffmpeg tapi CPU-nya 2,6x (tiap bacaan kecil membangunkan semua thread ffmpeg).
+- Menulis ulang bot ke Rust (Songbird) belum: dukungan DAVE (wajib sejak Maret 2026) di Songbird 0.6 masih punya bug terbuka; dilihat lagi setelah 0.7.
+- `npm --prefix discord-bot run build`, `npm --prefix discord-bot test` (5 file / 95 tes, termasuk tes detektor) lolos; image menyala dengan `--read-only --cap-drop ALL`.
+
 ## Perubahan terbaru · 2026-12-22 (Resolve lebih ringan dari eksperimen Rust)
 
 Dasar: eksperimen E1–E6 (worktree `experiment/rust`), PRD "Resolve lebih ringan dari eksperimen Rust".

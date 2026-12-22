@@ -133,6 +133,10 @@ export class GuildPlayer extends EventEmitter {
   get paused(): boolean {
     return this.audio.state.status === AudioPlayerStatus.Paused;
   }
+  /** Sending voice packets right now: not paused, not loading, not between songs. */
+  get audible(): boolean {
+    return this.audio.state.status === AudioPlayerStatus.Playing;
+  }
   get bebas(): boolean {
     return this.bebasOn;
   }

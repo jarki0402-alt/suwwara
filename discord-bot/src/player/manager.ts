@@ -3,6 +3,7 @@ import type { VoiceBasedChannel } from 'discord.js';
 import type { SuwwaraClient } from '../suwwara/client';
 import { GuildPlayer, type DestroyReason } from './GuildPlayer';
 import { PlayHistory } from './autoplay';
+import { StallWatch } from './stallWatch';
 
 export class PlayerLimitError extends Error {}
 
@@ -17,6 +18,7 @@ const MAX_HISTORIES = 50;
 export class PlayerManager extends EventEmitter {
   private readonly players = new Map<string, GuildPlayer>();
   private readonly histories = new Map<string, PlayHistory>();
+  private readonly stalls = new StallWatch(() => this.active().some((player) => player.audible));
 
   constructor(private readonly deps: { suwwara: SuwwaraClient; maxActiveGuilds: number; maxTrackSec: number }) {
     super();
@@ -40,8 +42,10 @@ export class PlayerManager extends EventEmitter {
     const player = new GuildPlayer(channel, { suwwara: this.deps.suwwara, maxTrackSec: this.deps.maxTrackSec, history: this.history(guildId) });
     // Registered before the await so two /mulai at once share one player instead of both joining.
     this.players.set(guildId, player);
+    this.stalls.start();
     player.once('destroyed', (reason: DestroyReason) => {
       if (this.players.get(guildId) === player) this.players.delete(guildId);
+      if (this.players.size === 0) this.stalls.stop();
       this.emit('destroyed', guildId, reason);
     });
     try {

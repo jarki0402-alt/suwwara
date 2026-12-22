@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { setPriority } from 'node:os';
 import type { Writable } from 'node:stream';
 import { createAudioResource, StreamType, type AudioResource } from '@discordjs/voice';
 import { SongRefusedError, type AudioStream, type SuwwaraClient } from '../suwwara/client';
@@ -22,6 +23,10 @@ export function clampBitrateKbps(bitsPerSec: number | null | undefined): number 
  * ffmpeg reads ONLY stdin (protocol whitelist = pipe): a song id can never turn into ffmpeg opening a URL or a file.
  * `-application audio` is music mode; `voip` (what many bots end up with) is what makes music sound like a phone call.
  * One encode, no volume filter: listeners use Discord's own User Volume, so there is no decode/re-encode step.
+ *
+ * `-compression_level 5` (libopus default 10): ~10% less encoder CPU (measured 2026-12-22), a difference Discord's
+ * 64-96 kbps voice channels do not carry. Not paced with `-readrate`: it spread the work evenly but cost 2.6x the CPU,
+ * every small read waking all of ffmpeg's threads. The bursts are handled by priority instead, see openAudioPipe.
  */
 export function ffmpegArgs(bitrateKbps: number): string[] {
   return [
@@ -29,10 +34,14 @@ export function ffmpegArgs(bitrateKbps: number): string[] {
     '-protocol_whitelist', 'pipe',
     '-i', 'pipe:0',
     '-vn', '-ac', '2', '-ar', '48000',
-    '-c:a', 'libopus', '-application', 'audio', '-b:a', `${bitrateKbps}k`, '-vbr', 'on', '-frame_duration', '20',
+    '-c:a', 'libopus', '-application', 'audio', '-compression_level', '5',
+    '-b:a', `${bitrateKbps}k`, '-vbr', 'on', '-frame_duration', '20',
     '-f', 'ogg', 'pipe:1',
   ];
 }
+
+/** Above Node's 0 = lower priority: see the spawn in openAudioPipe. */
+const FFMPEG_NICE = 10;
 
 export interface AudioPipe {
   resource: AudioResource<Track>;
@@ -59,6 +68,16 @@ export function openAudioPipe(suwwara: SuwwaraClient, track: Track, bitrateKbps:
   let stderrTail = '';
 
   const ffmpeg: ChildProcessWithoutNullStreams = spawn('ffmpeg', ffmpegArgs(bitrateKbps), { stdio: ['pipe', 'pipe', 'pipe'] });
+  // A late voice packet is a hiccup every listener hears; ffmpeg only has to stay ahead of playback, which it does
+  // on a small share of a core. So whenever both want the CPU, the kernel runs Node first. Lowering one's own
+  // child's priority needs no capability (the container drops them all); a failure only costs this hint.
+  if (ffmpeg.pid !== undefined) {
+    try {
+      setPriority(ffmpeg.pid, FFMPEG_NICE);
+    } catch {
+      // ignored, see above
+    }
+  }
 
   const kill = () => {
     if (killed) return;

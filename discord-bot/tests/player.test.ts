@@ -78,7 +78,7 @@ describe('bitrate', () => {
   it('ffmpeg only reads the pipe and encodes in music mode', () => {
     const args = ffmpegArgs(96);
     expect(args.join(' ')).toBe(
-      '-hide_banner -loglevel error -protocol_whitelist pipe -i pipe:0 -vn -ac 2 -ar 48000 -c:a libopus -application audio -b:a 96k -vbr on -frame_duration 20 -f ogg pipe:1',
+      '-hide_banner -loglevel error -protocol_whitelist pipe -i pipe:0 -vn -ac 2 -ar 48000 -c:a libopus -application audio -compression_level 5 -b:a 96k -vbr on -frame_duration 20 -f ogg pipe:1',
     );
   });
 });

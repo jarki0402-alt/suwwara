@@ -53,7 +53,7 @@ suwwara/
 ├── Dockerfile       image frontend (build Vite → serve statis via nginx)
 ├── nginx.conf       nginx: serve static + split proxy (Vercel utk metadata, backend lokal utk sisanya)
 ├── docker-compose.yml   orkestrasi frontend+backend+postgres buat deploy (GCP e2-micro)
-├── server/Dockerfile    image backend (Node + Python/yt-dlp)
+├── server/Dockerfile    image backend (Node saja; yt-dlp ada di ytdlp-service)
 ├── .env.example     template POSTGRES_PASSWORD (copy ke .env, gitignored)
 └── public/icons/    ikon PWA
 ```
@@ -73,7 +73,7 @@ docker compose up -d --build
 
 Selama development, path pencarian (`/api/search`, `/api/browse`, dst) di `nginx.conf` diarahkan ke Vercel — kalau belum deploy ke Vercel atau lagi kerja offline, ganti sementara ke `proxy_pass http://backend:8787;` (backend masih punya route yang sama sebagai fallback) lalu `docker compose up -d --build` ulang.
 
-Backend image (`node:22-alpine` + `python3`/`yt-dlp`, tanpa ffmpeg karena tidak pernah dipakai — lihat komentar di `server/Dockerfile`) ≈300MB. Frontend image (`nginx:alpine` + hasil build statis) ≈69MB. Postgres image (`postgres:16-alpine`) ≈245MB. Semua multi-stage build di mana relevan, jadi devDependencies/toolchain build gak ikut ke image final.
+Backend image (`node:22-alpine` saja, tanpa Python/yt-dlp/ffmpeg karena backend hanya meneruskan byte, lihat komentar di `server/Dockerfile`). Frontend image (`nginx:alpine` + hasil build statis) ≈69MB. Postgres image (`postgres:16-alpine`) ≈245MB. Semua multi-stage build di mana relevan, jadi devDependencies/toolchain build gak ikut ke image final.
 
 Untuk deploy ke GCP + Vercel beneran, lihat bagian **Deploy** di bawah.
 

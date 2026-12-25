@@ -25,6 +25,13 @@ Aplikasi sudah punya alur inti lengkap: cari lagu → putar → antrean/shuffle/
 - **Containerized**: `Dockerfile` (frontend, nginx:alpine, ~69MB) + `server/Dockerfile` (backend, node:22-alpine + python3/yt-dlp, ~299MB) + `docker-compose.yml`. Diverifikasi end-to-end (build, health check, search, resolve+stream audio asli lewat yt-dlp di dalam container, render UI lewat browser) — lihat entri di bawah.
 - **Tema terang/gelap manual**: bisa dipilih di Pengaturan (Sistem/Terang/Gelap), bukan cuma ikut `prefers-color-scheme` OS. Lihat `useThemeSync`, `theme.css`, `settingsStore.ts`.
 
+## Perubahan terbaru · 2026-12-25 (Image backend lebih ringan)
+
+- **Healthcheck backend pakai `wget`, bukan `node -e`** ([server/Dockerfile](./server/Dockerfile)): dulu tiap 30 detik (±2.880 kali sehari) menyalakan Node kedua, terukur ±48MB RAM sesaat plus lonjakan CPU, di VM yang vCPU-nya juga dipakai streaming audio. `wget` busybox ±2MB, CPU hampir nol. Pemeriksaannya sama (gagal kalau `/` bukan 2xx).
+- **Python + yt-dlp + plugin bgutil pip 2.0.2 dibuang dari image backend.** Sisa dari zaman backend menjalankan yt-dlp sendiri; sekarang semua resolve lewat `ytdlp-service` dan tidak ada `spawn`/`exec` di `server/src`. Image 453MB → 359MB (pull/deploy lebih cepat, disk lebih lega). RAM tidak berubah karena programnya memang tidak pernah jalan; plugin 2.0.2 yang tidak cocok dengan aturan #6 juga tidak lagi membingungkan.
+- Tidak ada kode aplikasi yang berubah. Dites di Docker lokal: backend `healthy` (healthcheck exit 0), `python3`/`yt-dlp` tidak ada di container, login 200, audio dari cache 206, lagu yang belum pernah diputar di-resolve lewat ytdlp-service dalam 3 dtk lalu 206 `audio/mp4`. `npm --prefix server run build` lolos.
+- Deploy: image backend saja (`docker compose pull backend && docker compose up -d --no-build backend`).
+
 ## Perubahan terbaru · 2026-12-22 (Kontrol lock screen iPhone & Android)
 
 Keluhan: di iPhone (Safari maupun Home Screen) ⏮⏭ di lock screen selalu abu-abu, kadang lagu jalan tapi tombolnya ▶ (harus diketuk dua kali untuk pause), dan pause dari lock screen lalu membuka app malah memutar lagu sendiri. Di Android notifikasi tetap ⏸ padahal lagu sudah berhenti. Sebab dicari di source WebKit, lalu dibuktikan di WebKit (Playwright, mode iPhone) terhadap versi lama dan baru.
